@@ -48,7 +48,6 @@ fn test_melt_snapshot() -> Result<(), Box<dyn Error>> {
     let file = utils::request_file("egalitarian2.v3");
     let file = Vic3File::from_file(file)?;
     let mut out = Cursor::new(Vec::new());
-    // The snapshot keeps the ironman fields, so compare a verbatim melt.
     let options = MeltOptions::new().verbatim(true);
     (&file).melt(options, &*TOKENS, &mut out)?;
 
@@ -75,15 +74,27 @@ fn test_melt_skips_ironman() -> Result<(), Box<dyn Error>> {
     let mut melted = Vec::new();
     (&file).melt(MeltOptions::new(), &*TOKENS, &mut melted)?;
 
-    let is_ironman_line = |line: &&[u8]| line.trim_ascii_start().starts_with(b"ironman=");
-    let verbatim_lines = verbatim.split(|&b| b == b'\n').filter(is_ironman_line);
-    assert_eq!(verbatim_lines.count(), 3);
-    let melted_lines = melted.split(|&b| b == b'\n').filter(is_ironman_line);
-    assert_eq!(melted_lines.count(), 0);
+    let meta_field = "\tironman=no\n";
+    let block = "ironman={\n\tironman=no\n\tdate=1.1.1\n\tsave_game=\"\"\n\tsave_interval=three_months\n\tstorage=local\n}\n";
 
-    let file = Vic3File::from_slice(&melted)?;
-    let save: Vic3Save = (&file).deserialize(&*TOKENS)?;
-    assert_eq!(save.meta_data.version, String::from("1.9.2"));
+    let verbatim_header = Vic3File::from_slice(&verbatim)?.header().clone();
+    let melted_header = Vic3File::from_slice(&melted)?.header().clone();
+    assert_eq!(
+        melted_header.metadata_len(),
+        verbatim_header.metadata_len() - meta_field.len() as u64
+    );
+
+    let verbatim = std::str::from_utf8(&verbatim[verbatim_header.header_len()..])?;
+    assert_eq!(verbatim.matches(block).count(), 1);
+    let expected = verbatim.replacen(block, "", 1);
+    assert_eq!(expected.matches(meta_field).count(), 1);
+    let expected = expected.replacen(meta_field, "", 1);
+
+    let melted = std::str::from_utf8(&melted[melted_header.header_len()..])?;
+    assert!(
+        melted == expected,
+        "melt should only drop the ironman fields"
+    );
     Ok(())
 }
 
