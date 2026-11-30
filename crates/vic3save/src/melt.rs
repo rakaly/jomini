@@ -247,7 +247,18 @@ where
             }
             Token::Id(x) => match resolver.resolve(x) {
                 Some(id) => {
-                    if !options.verbatim && id == "is_ironman" && wtr.expecting_key() {
+                    if !options.verbatim
+                        && matches!(id, "ironman" | "is_ironman")
+                        && wtr.expecting_key()
+                    {
+                        let mut next = reader.read()?;
+                        if matches!(next, Token::Equal) {
+                            next = reader.read()?;
+                        }
+
+                        if matches!(next, Token::Open) {
+                            reader.skip_container()?;
+                        }
                         continue;
                     }
 

@@ -48,12 +48,52 @@ fn test_melt_snapshot() -> Result<(), Box<dyn Error>> {
     let file = utils::request_file("egalitarian2.v3");
     let file = Vic3File::from_file(file)?;
     let mut out = Cursor::new(Vec::new());
-    let options = MeltOptions::new();
+    let options = MeltOptions::new().verbatim(true);
     (&file).melt(options, &*TOKENS, &mut out)?;
 
     assert!(
         zip_data == out.into_inner(),
         "melted file should match snapshot"
+    );
+    Ok(())
+}
+
+#[test]
+fn test_melt_skips_ironman() -> Result<(), Box<dyn Error>> {
+    if TOKENS.is_empty() {
+        return Ok(());
+    }
+
+    let mut file = utils::request_file("america.v3");
+    let mut content = Vec::new();
+    file.read_to_end(&mut content)?;
+    let file = Vic3File::from_slice(&content)?;
+
+    let mut verbatim = Vec::new();
+    (&file).melt(MeltOptions::new().verbatim(true), &*TOKENS, &mut verbatim)?;
+    let mut melted = Vec::new();
+    (&file).melt(MeltOptions::new(), &*TOKENS, &mut melted)?;
+
+    let meta_field = "\tironman=no\n";
+    let block = "ironman={\n\tironman=no\n\tdate=1.1.1\n\tsave_game=\"\"\n\tsave_interval=three_months\n\tstorage=local\n}\n";
+
+    let verbatim_header = Vic3File::from_slice(&verbatim)?.header().clone();
+    let melted_header = Vic3File::from_slice(&melted)?.header().clone();
+    assert_eq!(
+        melted_header.metadata_len(),
+        verbatim_header.metadata_len() - meta_field.len() as u64
+    );
+
+    let verbatim = std::str::from_utf8(&verbatim[verbatim_header.header_len()..])?;
+    assert_eq!(verbatim.matches(block).count(), 1);
+    let expected = verbatim.replacen(block, "", 1);
+    assert_eq!(expected.matches(meta_field).count(), 1);
+    let expected = expected.replacen(meta_field, "", 1);
+
+    let melted = std::str::from_utf8(&melted[melted_header.header_len()..])?;
+    assert!(
+        melted == expected,
+        "melt should only drop the ironman fields"
     );
     Ok(())
 }
@@ -95,7 +135,7 @@ fn test_melt_1_9_snapshot() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         hex,
-        "0xfa4a5b195b5ea97467df8e74ca9093833cf2745527a666f05116cb684bdcb0d7"
+        "0xfe2c198f1ef3f072dcfdcab097f5b9246fc3431d1acb60b027e46686bc47d2d7"
     );
     Ok(())
 }
@@ -124,7 +164,7 @@ fn test_melt_1_9_meta_snapshot() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         hex,
-        "0xd6a26df3f2d8e7553083ff1c123a31af5104b6261bff21c6e96ac1fa937cbcb2"
+        "0x46240061b28842c9c03be0e79fecd98e18b2d750c9385180aa0345d12fa1a132"
     );
     Ok(())
 }
@@ -155,7 +195,7 @@ fn test_melt_inlined_meta_snapshot() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         hex,
-        "0x626295a0a9a7914a460fed197d4643addcdf2e24193eb56f1bf9f1c70399f0ee"
+        "0xbdbc6a21a49fba27e9f4c0f1e61a3b429be377ac859c91a415f51d17b0e1b211"
     );
     Ok(())
 }
