@@ -137,6 +137,8 @@ pub struct Location<'bump> {
     /// past date.
     #[arena(default)]
     pub ownership_history: &'bump [LocationOwnership<'bump>],
+    /// Key of the location's province in [`models::Gamestate::provinces`].
+    pub province: Option<u32>,
 }
 
 /// One entry of a [`Location::ownership_history`].
@@ -174,6 +176,31 @@ pub struct LocationPopulation<'bump> {
     /// "Last month change".
     #[arena(default)]
     pub changes: PopulationChanges<'bump>,
+    /// `None` when the save omits the statistics.
+    pub pop_stats: Option<PopStats>,
+}
+
+/// Statistics of the pop types that work raw materials or make subsistence
+/// goods. Tribesmen are left out: they do neither.
+#[derive(Debug, Default, ArenaDeserialize)]
+pub struct PopStats {
+    #[arena(default)]
+    pub peasants: PopTypeStats,
+    #[arena(default)]
+    pub laborers: PopTypeStats,
+    #[arena(default)]
+    pub slaves: PopTypeStats,
+}
+
+/// Amounts of one pop type, in the unit of [`models::Population::size`].
+#[derive(Debug, Default, ArenaDeserialize)]
+pub struct PopTypeStats {
+    /// Working the location's raw material.
+    #[arena(default)]
+    pub employed_in_rgo: f64,
+    /// Without work. Unemployed peasants make subsistence (`Base`) goods.
+    #[arena(default)]
+    pub unemployed: f64,
 }
 
 /// The population changes of the last tick, grouped by cause. The save keeps

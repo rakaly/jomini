@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, de};
 #[derive(Debug, ArenaDeserialize)]
 pub struct MarketManager<'bump> {
     #[arena(deserialize_with = "deserialize_produced_goods")]
-    pub produced_goods: &'bump [(GoodName<'bump>, f64)],
+    pub produced_goods: GoodAmounts<'bump>,
 
     #[arena(deserialize_with = "deserialize_markets")]
     pub database: MarketDatabase<'bump>,
@@ -195,17 +195,18 @@ where
     deserializer.deserialize_map(MarketsVisitor(allocator))
 }
 
+/// Deserializes a block of goods to amounts, such as `{ clay=1.5 iron=2 }`.
 fn deserialize_produced_goods<'de, 'bump, D>(
     deserializer: D,
     allocator: &'bump arena_serde::Arena,
-) -> Result<&'bump [(GoodName<'bump>, f64)], D::Error>
+) -> Result<GoodAmounts<'bump>, D::Error>
 where
     D: Deserializer<'de>,
 {
     struct ProducedGoodsVisitor<'bump>(&'bump arena_serde::Arena);
 
     impl<'de, 'bump> de::Visitor<'de> for ProducedGoodsVisitor<'bump> {
-        type Value = &'bump [(GoodName<'bump>, f64)];
+        type Value = GoodAmounts<'bump>;
 
         fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
             formatter.write_str("a map of produced goods")
@@ -228,6 +229,20 @@ where
     }
 
     deserializer.deserialize_map(ProducedGoodsVisitor(allocator))
+}
+
+/// Goods and their amounts.
+pub type GoodAmounts<'bump> = &'bump [(GoodName<'bump>, f64)];
+
+/// [`deserialize_produced_goods`] for a field that a save may omit.
+pub(crate) fn deserialize_produced_goods_opt<'de, 'bump, D>(
+    deserializer: D,
+    allocator: &'bump arena_serde::Arena,
+) -> Result<Option<GoodAmounts<'bump>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    deserialize_produced_goods(deserializer, allocator).map(Some)
 }
 
 fn deserialize_market_goods<'de, 'bump, D>(
@@ -446,5 +461,59 @@ database={
 
         let market = manager.get(MarketId::new(5)).expect("market 5 exists");
         assert!(market.merchants.is_empty());
+    }
+
+    #[derive(Debug, ArenaDeserialize)]
+    struct ProductionRecord<'bump> {
+        #[arena(default, deserialize_with = "deserialize_produced_goods_opt")]
+        last_month_produced: Option<GoodAmounts<'bump>>,
+    }
+
+    /// Deserializes `data` with the tape and the streaming text deserializers.
+    fn deserialize_record<'bump>(
+        data: &str,
+        allocator: &'bump arena_serde::Arena,
+    ) -> [Result<ProductionRecord<'bump>, jomini::Error>; 2] {
+        let tape = TextTapeDeserializer::from_utf8_slice(data.as_bytes()).expect("valid text data");
+        let mut streaming = jomini::text::de::TextDeserializer::from_slice(
+            data.as_bytes(),
+            jomini::Utf8Encoding::new(),
+        );
+        [
+            ProductionRecord::deserialize_in_arena(&tape, allocator),
+            ProductionRecord::deserialize_in_arena(&mut streaming, allocator),
+        ]
+    }
+
+    #[test]
+    fn production_record_tells_missing_from_empty() {
+        let allocator = arena_serde::Arena::new();
+
+        for missing in deserialize_record("", &allocator) {
+            assert_eq!(missing.unwrap().last_month_produced, None);
+        }
+
+        for empty in deserialize_record("last_month_produced={}", &allocator) {
+            assert_eq!(empty.unwrap().last_month_produced, Some(&[][..]));
+        }
+
+        for record in deserialize_record("last_month_produced={ clay=1.5 iron=2 }", &allocator) {
+            let goods: Vec<_> = record
+                .unwrap()
+                .last_month_produced
+                .expect("record exists")
+                .iter()
+                .map(|(good, amount)| (good.to_str(), *amount))
+                .collect();
+            assert_eq!(goods, vec![("clay", 1.5), ("iron", 2.0)]);
+        }
+    }
+
+    #[test]
+    fn production_record_rejects_a_list_of_values() {
+        let allocator = arena_serde::Arena::new();
+        for result in deserialize_record("last_month_produced={ 1.5 2 }", &allocator) {
+            assert!(result.is_err());
+        }
     }
 }

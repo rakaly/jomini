@@ -1,3 +1,4 @@
+use crate::models::GoodAmounts;
 use crate::models::ReligionId;
 use crate::models::bstr::BStr;
 use crate::models::{Color, LocationId, de::Maybe};
@@ -271,6 +272,15 @@ pub struct Country<'bump> {
     pub max_sailors: f64, // x1000
     #[arena(default)]
     pub total_produced: f64,
+    /// Goods that the country's raw materials and buildings made last month,
+    /// without subsistence (`Base`) goods. Buildings count for their owner,
+    /// not the location's. A country that no longer exists keeps its final
+    /// record. `None` when the save omits the record.
+    #[arena(
+        default,
+        deserialize_with = "crate::models::market_manager::deserialize_produced_goods_opt"
+    )]
+    pub last_month_produced: Option<GoodAmounts<'bump>>,
     pub score: CountryScore,
     pub currency_data: CurrencyData,
     pub primary_religion: Option<ReligionId>,
