@@ -6,7 +6,7 @@ use eu4save::{
         BuildingConstruction, BuildingEvent, NationEvent, NationEventKind, NationEvents,
         PlayerHistory, Query,
     },
-    Encoding, Eu4Date, Eu4File, MeltOptions, PdsDate, ProvinceId, SegmentedResolver,
+    Encoding, Eu4Date, Eu4File, MeltOptions, PdsDate, ProvinceId,
 };
 use highway::{HighwayHash, HighwayHasher};
 use std::{collections::HashMap, error::Error};
@@ -16,7 +16,7 @@ fn test_eu4_text() -> Result<(), Box<dyn Error>> {
     let file = utils::request_file("eng-txt.eu4");
 
     let file = Eu4File::from_file(file)?;
-    let save = file.parse_save(&SegmentedResolver::empty())?;
+    let save = file.parse_save(&HashMap::<u16, &str>::new())?;
 
     assert_eq!(file.encoding(), Encoding::Text);
     assert_eq!(save.meta.player, "ENG");
@@ -104,7 +104,7 @@ fn test_eu4_text() -> Result<(), Box<dyn Error>> {
     assert_eq!(histories, expected_histories);
 
     let mut output = Vec::new();
-    file.melt(MeltOptions::new(), SegmentedResolver::empty(), &mut output)?;
+    file.melt(MeltOptions::new(), HashMap::<u16, &str>::new(), &mut output)?;
     let checksum = HighwayHasher::default().hash256(output.as_slice());
     insta::assert_snapshot!(format!("{:016x}{:016x}{:016x}{:016x}", checksum[0], checksum[1], checksum[2], checksum[3]), @"30850b29ed85cde28d82e17d80bdea0f75dcca9cec40709bd53872f4924ad764");
 
@@ -115,7 +115,7 @@ fn test_eu4_text() -> Result<(), Box<dyn Error>> {
 fn test_eu4_compressed_text() -> Result<(), Box<dyn Error>> {
     let data = utils::request_file("eng.txt.compressed.eu4");
     let file = Eu4File::from_file(data)?;
-    let save = file.parse_save(&SegmentedResolver::empty())?;
+    let save = file.parse_save(&HashMap::<u16, &str>::new())?;
     assert_eq!(file.encoding(), Encoding::TextZip);
     assert_eq!(save.meta.player, "ENG");
 
@@ -132,7 +132,7 @@ fn test_eu4_compressed_text_raw() -> Result<(), Box<dyn Error>> {
     };
 
     let mut meta_entry = zip.get(Eu4FileEntryName::Meta)?;
-    let meta: Meta = meta_entry.deserialize(SegmentedResolver::empty())?;
+    let meta: Meta = meta_entry.deserialize(HashMap::<u16, &str>::new())?;
 
     assert_eq!(file.encoding(), Encoding::TextZip);
     assert_eq!(meta.player, "ENG");
@@ -143,7 +143,7 @@ fn test_eu4_compressed_text_raw() -> Result<(), Box<dyn Error>> {
 pub fn parse_multiplayer_saves() -> Result<(), Box<dyn Error>> {
     let data = utils::request_file("mp_Uesugi.eu4");
     let file = Eu4File::from_file(data)?;
-    let save = file.parse_save(&SegmentedResolver::empty())?;
+    let save = file.parse_save(&HashMap::<u16, &str>::new())?;
     assert!(save.meta.multiplayer);
 
     let query = Query::from_save(save);
@@ -337,7 +337,7 @@ pub fn parse_multiplayer_saves() -> Result<(), Box<dyn Error>> {
     );
 
     let mut output = Vec::new();
-    file.melt(MeltOptions::new(), SegmentedResolver::empty(), &mut output)?;
+    file.melt(MeltOptions::new(), HashMap::<u16, &str>::new(), &mut output)?;
     let checksum = HighwayHasher::default().hash256(output.as_slice());
     insta::assert_snapshot!(format!("{:016x}{:016x}{:016x}{:016x}", checksum[0], checksum[1], checksum[2], checksum[3]), @"c894bda05e79a131dad5419e4e909e3f2d58df1aea1922f938aaa70a52e44f8f");
 
@@ -348,7 +348,7 @@ pub fn parse_multiplayer_saves() -> Result<(), Box<dyn Error>> {
 pub fn parse_overflowing_losses() -> Result<(), Box<dyn Error>> {
     let data = utils::request_file("losses.eu4");
     let file = Eu4File::from_file(data)?;
-    let save = file.parse_save(&SegmentedResolver::empty())?;
+    let save = file.parse_save(&HashMap::<u16, &str>::new())?;
     let country_negative_loss = save
         .game
         .countries
@@ -395,7 +395,7 @@ pub fn parse_overflowing_losses() -> Result<(), Box<dyn Error>> {
 fn test_missing_leader_activation_save() -> Result<(), Box<dyn Error>> {
     let file = utils::request_file("skan-cb25b0.eu4");
     let file = Eu4File::from_file(file)?;
-    let save = file.parse_save(&SegmentedResolver::empty())?;
+    let save = file.parse_save(&HashMap::<u16, &str>::new())?;
     assert_eq!(file.encoding(), Encoding::Text);
     assert_eq!(save.meta.player, "NED");
 
@@ -428,7 +428,7 @@ fn test_handle_heavily_nested_events() {
     // fires. https://eu4.paradoxwikis.com/English_events#Symposium
     let data = utils::request_file("HashMP_Game56_S7End.eu4");
     let file = Eu4File::from_file(data).unwrap();
-    let _save = file.parse_save(&SegmentedResolver::empty()).unwrap();
+    let _save = file.parse_save(&HashMap::<u16, &str>::new()).unwrap();
     assert_eq!(file.encoding(), Encoding::TextZip);
 }
 
@@ -436,7 +436,7 @@ fn test_handle_heavily_nested_events() {
 fn test_paperman_text() -> Result<(), Box<dyn Error>> {
     let file = utils::request_file("paperman.eu4");
     let file = Eu4File::from_file(file).unwrap();
-    let save = file.parse_save(&SegmentedResolver::empty()).unwrap();
+    let save = file.parse_save(&HashMap::<u16, &str>::new()).unwrap();
     assert_eq!(file.encoding(), Encoding::Text);
     assert_eq!(save.meta.player, "GER");
     Ok(())
@@ -446,14 +446,14 @@ fn test_paperman_text() -> Result<(), Box<dyn Error>> {
 fn fix_crash_on_long_country_tag_debug_mode() {
     let file = std::fs::File::open("tests/it/fixtures/crash1.bin").unwrap();
     let file = Eu4File::from_file(file).unwrap();
-    let _save = file.parse_save(&SegmentedResolver::empty());
+    let _save = file.parse_save(&HashMap::<u16, &str>::new());
 }
 
 #[test]
 fn test_eu4_japanese_text() -> Result<(), Box<dyn Error>> {
     let data = utils::request_file("mp_shift.eu4");
     let file = Eu4File::from_file(data)?;
-    let save = file.parse_save(&SegmentedResolver::empty())?;
+    let save = file.parse_save(&HashMap::<u16, &str>::new())?;
     assert_eq!(file.encoding(), Encoding::TextZip);
     assert_eq!(save.meta.player, "TRE");
     assert_eq!(save.meta.displayed_country_name, "トレビゾンド");

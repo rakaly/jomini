@@ -5,12 +5,13 @@
 EU4 Save is a library to ergonomically work with EU4 saves (ironman + mp).
 
 ```rust
-use eu4save::{Eu4File, Encoding, CountryTag, SegmentedResolver};
+use eu4save::{Eu4File, Encoding};
+use std::collections::HashMap;
 let data = std::fs::read("assets/saves/eng.txt.compressed.eu4")?;
 let file = Eu4File::from_slice(&data)?;
-let save = file.parse_save(&SegmentedResolver)?;
+let save = file.parse_save(HashMap::<u16, &str>::new())?;
 assert_eq!(file.encoding(), Encoding::TextZip);
-assert_eq!(save.meta.player, "ENG".parse()?);
+assert_eq!(save.meta.player, "ENG");
 ```
 
 ## Querying
@@ -29,11 +30,11 @@ trade?
 To help solve questions like these, the `Query` API was created
 
 ```rust
-use eu4save::{Eu4Extractor, Encoding, CountryTag, query::Query};
-
+use eu4save::{Eu4File, query::Query};
+use std::collections::HashMap;
 let data = std::fs::read("assets/saves/eng.txt.compressed.eu4")?;
 let file = Eu4File::from_slice(&data)?;
-let save = file.parse_save(&EnvTokens)?;
+let save = file.parse_save(HashMap::<u16, &str>::new())?;
 let save_query = Query::from_save(save);
 let trade = save_query.country(&"ENG".parse()?)
     .map(|country| save_query.country_income_breakdown(country))

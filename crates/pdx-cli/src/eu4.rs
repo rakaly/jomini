@@ -9,7 +9,7 @@
 use crate::{Game, Result};
 use eu4save::{
     BasicTokenResolver, CountryTag, Eu4File, FailedResolveStrategy, MeltOptions, PdsDate,
-    SegmentedResolver, models::Eu4Save, query::Query,
+    models::Eu4Save, query::Query,
 };
 use std::{collections::HashSet, fmt::Display, io::Write, path::Path, time::Instant};
 
@@ -28,8 +28,8 @@ impl Eu4 {
 
     fn parse(&self) -> Result<Eu4Save> {
         let file = Eu4File::from_slice(&self.data)?;
-        let resolver = SegmentedResolver::parse(self.tokens.as_slice())?;
-        Ok(file.parse_save(resolver.resolver())?)
+        let resolver = BasicTokenResolver::from_text_lines(self.tokens.as_slice())?;
+        Ok(file.parse_save(&resolver)?)
     }
 }
 

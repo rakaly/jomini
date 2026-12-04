@@ -1,5 +1,6 @@
 pub mod criterion_benches {
     use criterion::{Criterion, Throughput};
+    use jomini::binary::TokenResolver;
 
     fn parse_save(c: &mut Criterion) {
         let mut group = c.benchmark_group("parse_save");
@@ -13,19 +14,19 @@ pub mod criterion_benches {
         }
 
         let file_data = pdx_fixtures::tokens("eu4");
-        let segments = eu4save::SegmentedResolver::parse(file_data.as_slice()).unwrap();
+        let resolver = eu4save::BasicTokenResolver::from_text_lines(file_data.as_slice()).unwrap();
 
         group.throughput(Throughput::Bytes(total_size));
         group.bench_function("text", |b| {
             b.iter(|| {
                 let file = eu4save::Eu4File::from_slice(&data).unwrap();
-                let _ = file.parse_save(segments.resolver()).unwrap();
+                let _ = file.parse_save(&resolver).unwrap();
             })
         });
 
         // The binary saves need the private token files. Skip them when no
         // tokens are installed, the same as the ironman tests.
-        if segments.is_empty() {
+        if resolver.is_empty() {
             group.finish();
             return;
         }
@@ -42,7 +43,7 @@ pub mod criterion_benches {
         group.bench_function("binary", |b| {
             b.iter(|| {
                 let file = eu4save::Eu4File::from_slice(&data).unwrap();
-                let _ = file.parse_save(segments.resolver()).unwrap();
+                let _ = file.parse_save(&resolver).unwrap();
             })
         });
 
@@ -53,7 +54,6 @@ pub mod criterion_benches {
                     return;
                 };
 
-                let resolver = segments.resolver();
                 let meta = zip.get(eu4save::file::Eu4FileEntryName::Meta).unwrap();
                 let mut deser = eu4save::file::Eu4Modeller::from_reader(meta, &resolver);
                 let mut track = serde_path_to_error::Track::new();
@@ -81,28 +81,28 @@ pub mod criterion_benches {
 pub mod gungraun_benches {
     use gungraun::{library_benchmark, library_benchmark_group};
 
-    fn setup_text() -> (Vec<u8>, eu4save::SegmentedResolverBuilder) {
+    fn setup_text() -> (Vec<u8>, eu4save::BasicTokenResolver) {
         let data = super::super::save("mp_Uesugi.eu4");
         let file_data = pdx_fixtures::tokens("eu4");
-        let segments = eu4save::SegmentedResolver::parse(file_data.as_slice()).unwrap();
-        (data, segments)
+        let resolver = eu4save::BasicTokenResolver::from_text_lines(file_data.as_slice()).unwrap();
+        (data, resolver)
     }
 
-    fn setup_binary() -> (Vec<u8>, eu4save::SegmentedResolverBuilder) {
+    fn setup_binary() -> (Vec<u8>, eu4save::BasicTokenResolver) {
         let data = super::super::save("kandy2.bin.eu4");
         let file_data = pdx_fixtures::tokens("eu4");
-        let segments = eu4save::SegmentedResolver::parse(file_data.as_slice()).unwrap();
-        (data, segments)
+        let resolver = eu4save::BasicTokenResolver::from_text_lines(file_data.as_slice()).unwrap();
+        (data, resolver)
     }
 
     #[library_benchmark]
     #[bench::text(setup = setup_text)]
     #[bench::binary(setup = setup_binary)]
     fn parse_save(
-        (data, segments): (Vec<u8>, eu4save::SegmentedResolverBuilder),
+        (data, resolver): (Vec<u8>, eu4save::BasicTokenResolver),
     ) -> eu4save::models::Eu4Save {
         let file = eu4save::Eu4File::from_slice(&data).unwrap();
-        file.parse_save(segments.resolver()).unwrap()
+        file.parse_save(&resolver).unwrap()
     }
 
     library_benchmark_group!(name = parse_save_benches, benchmarks = [parse_save,]);
