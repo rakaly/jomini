@@ -1,6 +1,9 @@
 use crate::utils;
 use eu4save::{
-    models::{GameDifficulty, ProvinceEvent, ProvinceEventValue, TaxManpowerModifier},
+    models::{
+        CountryEvent, GameDifficulty, ProvinceEvent, ProvinceEventValue, Regency,
+        TaxManpowerModifier,
+    },
     query::{
         CountryManaUsage, LedgerPoint, NationEvent, NationEventKind, NationEvents, PlayerHistory,
         Query,
@@ -1040,6 +1043,30 @@ ironman_test!(
         date: Eu4Date::parse("1603.9.30").unwrap()
     },
     |query: Query, _melted_data: &[u8]| {
+        let save = query.save();
+        let CountryEvent::Monarch(council) = utils::history_ruler(save, "HUN", "1444.11.10", "")
+        else {
+            panic!("expected a monarch");
+        };
+        assert_eq!(council.regency, Some(Regency::default()));
+
+        let CountryEvent::Monarch(regent) =
+            utils::history_ruler(save, "SWE", "1534.9.11", "Svante Ekeblad")
+        else {
+            panic!("expected a monarch");
+        };
+        assert_eq!(
+            regent.regency.as_ref().unwrap().estate.as_deref(),
+            Some("estate_burghers")
+        );
+
+        let CountryEvent::MonarchConsort(consort) =
+            utils::history_ruler(save, "HUN", "1549.11.1", "Anna")
+        else {
+            panic!("expected a monarch consort");
+        };
+        assert_eq!(consort.regency.as_ref().unwrap().extend, Some(10));
+
         let player = query.country(&"RUS".parse().unwrap()).unwrap();
         let m = query.country_mana_breakdown(player);
 

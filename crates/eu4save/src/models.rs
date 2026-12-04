@@ -864,8 +864,20 @@ pub struct Monarch {
     pub adm: i16,
     #[serde(alias = "MIL")]
     pub mil: i16,
+    /// Saves before 1.31 write `regent=yes` when this person rules or has
+    /// ruled as a regent. Like [`Monarch::regency`], it is on a `queen` entry
+    /// if she later became a consort regent. Later saves write
+    /// [`Monarch::regency`] instead.
     #[serde(default, deserialize_with = "deserialize_token_bool")]
     pub regent: bool,
+    /// Present when this person rules or has ruled as a regent: a regency
+    /// council, an estate-led regency, or a consort regent. Written by saves
+    /// from 1.31 on. History entries are snapshots of the person's latest
+    /// state, so a `queen` entry carries the block if she later became a
+    /// consort regent; the `monarch_consort` entry marks when that regency
+    /// began. A regency council has an empty `name`.
+    #[serde(default)]
+    pub regency: Option<Regency>,
     #[serde(default)]
     pub culture: Option<String>,
     #[serde(default)]
@@ -876,6 +888,17 @@ pub struct Monarch {
     pub leader_id: Option<ObjId>,
     pub leader: Option<Leader>,
     pub dynasty: Option<String>,
+}
+
+/// The `regency` block of a ruler. It is often empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Regency {
+    /// The estate leading the regency, like `estate_nobles`
+    #[serde(default)]
+    pub estate: Option<String>,
+    /// Total years the regency has been extended by
+    #[serde(default)]
+    pub extend: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -1,7 +1,7 @@
 use crate::utils;
 use eu4save::{
     file::{Eu4FileEntryName, Eu4FsFileKind},
-    models::{CountryEvent, Meta, Rival},
+    models::{CountryEvent, Meta, Regency, Rival},
     query::{
         BuildingConstruction, BuildingEvent, NationEvent, NationEventKind, NationEvents,
         PlayerHistory, Query,
@@ -20,6 +20,15 @@ fn test_eu4_text() -> Result<(), Box<dyn Error>> {
 
     assert_eq!(file.encoding(), Encoding::Text);
     assert_eq!(save.meta.player, "ENG");
+
+    // Before 1.31, a regency council was named and flagged as a regent
+    let CountryEvent::Monarch(council) =
+        utils::history_ruler(&save, "HUN", "1444.11.10", "(Regency Council)")
+    else {
+        panic!("expected a monarch");
+    };
+    assert!(council.regent);
+    assert_eq!(council.regency, None);
 
     let query = Query::from_save(save);
     let province_owners = query.province_owners();
@@ -346,6 +355,38 @@ pub fn parse_overflowing_losses() -> Result<(), Box<dyn Error>> {
         .iter()
         .any(|(_, c)| c.losses.members.iter().any(|l| l.is_negative()));
     assert!(country_negative_loss);
+
+    // From 1.31, a regency council is unnamed and has a regency block
+    let CountryEvent::Monarch(council) = utils::history_ruler(&save, "HUN", "1444.11.10", "")
+    else {
+        panic!("expected a monarch");
+    };
+    assert_eq!(council.regency, Some(Regency::default()));
+    assert!(!council.regent);
+
+    let CountryEvent::Monarch(regent) =
+        utils::history_ruler(&save, "EPI", "1490.12.3", "Tiziana Pietromarchi")
+    else {
+        panic!("expected a monarch");
+    };
+    assert_eq!(
+        regent.regency.as_ref().unwrap().estate.as_deref(),
+        Some("estate_nobles")
+    );
+
+    let CountryEvent::MonarchHeir(heir) =
+        utils::history_ruler(&save, "EPI", "1490.12.3", "Nikephoros III")
+    else {
+        panic!("expected a monarch heir");
+    };
+    assert_eq!(heir.regency, None);
+
+    let CountryEvent::MonarchConsort(consort) =
+        utils::history_ruler(&save, "TRA", "1568.2.23", "Isabela")
+    else {
+        panic!("expected a monarch consort");
+    };
+    assert_eq!(consort.regency.as_ref().unwrap().extend, Some(10));
 
     Ok(())
 }
