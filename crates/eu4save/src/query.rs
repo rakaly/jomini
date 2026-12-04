@@ -1258,7 +1258,7 @@ fn nation_events(save: &Eu4Save, province_owners: &ProvinceOwners) -> Vec<Nation
     }
 
     let mut counts: HashMap<CountryTag, i32> = HashMap::with_capacity(save.game.countries.len());
-    let mut owners: Vec<Option<CountryTag>> = vec![None; save.game.provinces.len() + 1];
+    let mut owners: Vec<Option<CountryTag>> = vec![None; province_owners.initial.len()];
     for (id, tag) in province_owners.initial.iter().enumerate() {
         if let Some(&stored) = initial_to_stored.get(tag) {
             owners[id] = Some(stored);
@@ -1382,9 +1382,21 @@ fn war_participants(save: &Eu4Save, tag_resolver: &TagResolver) -> Vec<ResolvedW
     war_participants
 }
 
+/// Ids are dense in a save from the game, so this is just hardening against
+/// malicious input
+fn province_slots(save: &Eu4Save) -> usize {
+    save.game
+        .provinces
+        .keys()
+        .map(|id| usize::from(id.as_u16()))
+        .max()
+        .map_or(1, |id| id + 1)
+}
+
 fn province_owners(save: &Eu4Save) -> ProvinceOwners {
-    let mut initial = vec![CountryTag::NONE; save.game.provinces.len() + 1];
-    let mut owners = vec![CountryTag::NONE; save.game.provinces.len() + 1];
+    let slots = province_slots(save);
+    let mut initial = vec![CountryTag::NONE; slots];
+    let mut owners = vec![CountryTag::NONE; slots];
     let mut changes = Vec::with_capacity(save.game.provinces.len() * 2);
     for (&id, province) in &save.game.provinces {
         let prov_id = usize::from(id.as_u16());
@@ -1450,8 +1462,9 @@ fn players(save: &Eu4Save) -> Vec<Player> {
 }
 
 fn province_religions(save: &Eu4Save, lookup: &ReligionLookup) -> ProvinceReligions {
-    let mut initial = vec![None; save.game.provinces.len() + 1];
-    let mut religions = vec![None; save.game.provinces.len() + 1];
+    let slots = province_slots(save);
+    let mut initial = vec![None; slots];
+    let mut religions = vec![None; slots];
     let mut changes = Vec::with_capacity(save.game.provinces.len());
     for (&id, province) in &save.game.provinces {
         let prov_id = usize::from(id.as_u16());
