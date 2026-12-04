@@ -2,13 +2,14 @@ use arena_serde::ArenaDeserialize;
 use eu5save::{
     BasicTokenResolver, Eu5BinaryDeserialization, Eu5File, Eu5Melt, Eu5TextMelt, MeltOptions,
     ReaderAt, SaveDataKind, SaveResolver,
-    models::{Gamestate, ZipPrelude},
+    models::{CountryId, Gamestate, GoodAmounts, ZipPrelude},
 };
 use highway::HighwayHash;
 use jomini::binary::TokenResolver;
 use rstest::rstest;
 use serde::Deserialize;
 use std::{
+    collections::{BTreeMap, HashMap, HashSet},
     io::{BufWriter, Read, Seek},
     sync::LazyLock,
 };
@@ -382,9 +383,197 @@ fn assert_ledger_tax_and_trade_income(save: &Gamestate<'_>) {
     }
 }
 
+/// Sums production records by good.
+fn goods_by_name<'a>(records: impl Iterator<Item = GoodAmounts<'a>>) -> BTreeMap<&'a str, f64> {
+    let mut result = BTreeMap::new();
+    for (good, amount) in records.flatten() {
+        *result.entry(good.to_str()).or_insert(0.0) += amount;
+    }
+    result
+}
+
+/// Countries that own no location, split by whether they own a building.
+fn countries_without_locations(save: &Gamestate<'_>) -> (HashSet<CountryId>, HashSet<CountryId>) {
+    let owners: HashSet<_> = save.locations.iter().map(|e| e.location().owner).collect();
+    let builders: HashSet<_> = save
+        .building_manager
+        .database
+        .iter()
+        .map(|b| b.owner)
+        .collect();
+    let (with_buildings, without_buildings) = save
+        .countries
+        .iter()
+        .map(|entry| entry.id())
+        .filter(|id| !owners.contains(id))
+        .partition(|id| builders.contains(id));
+    (with_buildings, without_buildings)
+}
+
+/// Checks that hold in saves of any version.
+fn assert_production_records(save: &Gamestate<'_>) {
+    let provinces: HashSet<u32> = save
+        .provinces
+        .database
+        .iter()
+        .map(|(key, _)| *key)
+        .collect();
+    let mut raw_materials: HashMap<u32, HashSet<&str>> = HashMap::new();
+    let mut workers: HashMap<u32, f64> = HashMap::new();
+    for entry in save.locations.iter() {
+        let location = entry.location();
+        let Some(province) = location.province else {
+            continue;
+        };
+        assert!(provinces.contains(&province), "no province {province}");
+        if let Some(good) = &location.raw_material {
+            raw_materials
+                .entry(province)
+                .or_default()
+                .insert(good.to_str());
+        }
+        if let Some(stats) = &location.population.pop_stats {
+            *workers.entry(province).or_default() +=
+                stats.laborers.employed_in_rgo + stats.slaves.employed_in_rgo;
+        }
+    }
+
+    // A province makes only the raw materials of its locations, with workers.
+    let mut producing = 0;
+    for (key, province) in save.provinces.database.iter() {
+        let Some(goods) = province.as_ref().and_then(|p| p.last_month_produced) else {
+            continue;
+        };
+        for (good, _) in goods {
+            let good = good.to_str();
+            let raw = raw_materials.get(key).is_some_and(|r| r.contains(good));
+            assert!(
+                raw,
+                "province {key} made {good}, which none of its locations has"
+            );
+        }
+        if !goods.is_empty() {
+            producing += 1;
+            assert!(
+                workers.get(key).is_some_and(|w| *w > 0.0),
+                "province {key} has no workers"
+            );
+        }
+    }
+    assert!(producing > 0, "provinces record production");
+
+    // Buildings count for their owner, not for the owner of their location.
+    let (builders, _) = countries_without_locations(save);
+    let made = goods_by_name(
+        save.countries
+            .iter()
+            .filter(|entry| builders.contains(&entry.id()))
+            .filter_map(|entry| entry.data()?.last_month_produced),
+    );
+    assert!(
+        made.values().sum::<f64>() > 0.0,
+        "countries record their buildings"
+    );
+}
+
+/// Since 1.4, markets split production by source, which the records add up to
+/// good by good.
+fn assert_milan_1_4_production(save: &Gamestate<'_>) {
+    assert_production_records(save);
+
+    let mut sources: HashMap<&str, BTreeMap<&str, f64>> = HashMap::new();
+    for (_, market) in save.market_manager.database.iter_with_id() {
+        for good in market.goods {
+            for (source, amount) in good.production_supplied {
+                let goods = sources.entry(source.to_str()).or_default();
+                *goods.entry(good.good.to_str()).or_insert(0.0) += amount;
+            }
+        }
+    }
+    let source = |name: &str| sources.get(name).cloned().unwrap_or_default();
+    let assert_same = |made: &BTreeMap<&str, f64>, recorded: &BTreeMap<&str, f64>, what: &str| {
+        assert!(!recorded.is_empty(), "markets record {what}");
+        for good in made.keys().chain(recorded.keys()) {
+            let made = made.get(good).copied().unwrap_or_default();
+            let recorded = recorded.get(good).copied().unwrap_or_default();
+            assert!(
+                (made - recorded).abs() <= 1e-6 * recorded.max(1.0),
+                "{what} made {made} {good}, markets recorded {recorded}"
+            );
+        }
+    };
+
+    let provinces = goods_by_name(
+        save.provinces
+            .database
+            .iter()
+            .filter_map(|(_, province)| province.as_ref()?.last_month_produced),
+    );
+    assert_same(&provinces, &source("RawMaterials"), "provinces");
+
+    // Countries that no longer exist keep records that markets no longer count.
+    let (_, gone) = &countries_without_locations(save);
+    let records = |gone_only: bool| {
+        goods_by_name(
+            save.countries
+                .iter()
+                .filter(move |entry| gone.contains(&entry.id()) == gone_only)
+                .filter_map(|entry| entry.data()?.last_month_produced),
+        )
+    };
+    let mut expected = source("RawMaterials");
+    for (good, amount) in source("Buildings") {
+        *expected.entry(good).or_insert(0.0) += amount;
+    }
+    assert_same(&records(false), &expected, "countries");
+    assert!(
+        records(true).values().sum::<f64>() > 0.0,
+        "gone countries keep records"
+    );
+
+    // Subsistence goods are the same share of the unemployed peasants of every
+    // market, also where tribesmen outnumber them: tribesmen make none.
+    let mut peasants = HashMap::new();
+    for entry in save.locations.iter() {
+        let location = entry.location();
+        if let (Some(market), Some(stats)) = (location.market, &location.population.pop_stats) {
+            *peasants.entry(market).or_insert(0.0) += stats.peasants.unemployed;
+        }
+    }
+    let shares: Vec<f64> = save
+        .market_manager
+        .database
+        .iter_with_id()
+        .filter_map(|(id, market)| {
+            let base: f64 = market
+                .goods
+                .iter()
+                .flat_map(|good| good.production_supplied.iter())
+                .filter(|(source, _)| source.to_str() == "Base")
+                .map(|(_, amount)| amount)
+                .sum();
+            let peasants = peasants.get(&id).copied().unwrap_or_default();
+            assert!(
+                base == 0.0 || peasants > 0.0,
+                "market {id:?} has no peasants"
+            );
+            (base > 1.0).then(|| base / peasants)
+        })
+        .collect();
+    assert!(shares.len() > 10, "markets make subsistence goods");
+    for share in &shares {
+        assert!(
+            (share - shares[0]).abs() < 1e-2 * shares[0],
+            "{share} != {}",
+            shares[0]
+        );
+    }
+}
+
 fn assert_milan_1_4(save: &Gamestate<'_>) {
     assert_milan_1_4_buildings(save);
     assert_ledger_tax_and_trade_income(save);
+    assert_milan_1_4_production(save);
 }
 
 /// Saves before 1.3 record the game's estimate, which takes precedence.
@@ -406,7 +595,10 @@ fn assert_estimated_tax_and_trade_income(save: &Gamestate<'_>) {
 
 #[rstest]
 #[case("ironman-1.0.eu5", None)]
-#[case("debug-1.0.eu5", None)]
+#[case(
+    "debug-1.0.eu5",
+    Some(assert_production_records as GamestateAssertions)
+)]
 #[case(
     "Clandeboye.eu5",
     Some(assert_estimated_tax_and_trade_income as GamestateAssertions)

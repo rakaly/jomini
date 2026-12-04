@@ -111,6 +111,13 @@ pub struct Gamestate<'bump> {
 pub struct Province<'bump> {
     pub owner: countries::CountryId,
     pub province_definition: BStr<'bump>,
+    /// Raw materials that the province's locations made last month. `None`
+    /// when the save omits the record.
+    #[arena(
+        default,
+        deserialize_with = "crate::models::market_manager::deserialize_produced_goods_opt"
+    )]
+    pub last_month_produced: Option<GoodAmounts<'bump>>,
 }
 
 #[derive(Debug, ArenaDeserialize, PartialEq)]
