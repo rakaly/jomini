@@ -136,6 +136,8 @@ impl fmt::Display for CountryTag<'_> {
 #[derive(Debug)]
 pub struct Countries<'bump> {
     ids: CountryIndexedVec<'bump, CountryId>,
+    /// Whether `ids` ascend, so that a lookup can binary search them.
+    ids_ascending: bool,
     tags: CountryIndexedVec<'bump, CountryTag<'bump>>,
     database: CountryIndexedVec<'bump, Option<Country<'bump>>>,
     historical_world_population: &'bump [f64],
@@ -153,9 +155,14 @@ impl<'bump> Countries<'bump> {
             return Some(CountryIdx::from_index(index));
         }
 
-        // Otherwise it is probably one of the more dynamic IDs at the end of
-        // the list and we may have to search a few dozen for it.
-        let index = self.ids.iter().rposition(|cid| *cid == id)?;
+        // Otherwise the save has dropped countries, so the IDs after the
+        // first gap no longer match their index. Saves list the IDs in
+        // ascending order, which a binary search can use.
+        let index = if self.ids_ascending {
+            self.ids.data.binary_search(&id).ok()?
+        } else {
+            self.ids.iter().rposition(|cid| *cid == id)?
+        };
         Some(CountryIdx::from_index(index))
     }
 
@@ -751,6 +758,7 @@ impl<'de, 'bump> serde::de::Visitor<'de> for CountriesVisitor<'bump> {
 
         Ok(Countries {
             ids: CountryIndexedVec { data: tag_data.0 },
+            ids_ascending: tag_data.0.is_sorted_by(|a, b| a < b),
             tags: CountryIndexedVec { data: tag_data.1 },
             database: CountryIndexedVec { data: database },
             historical_world_population: world_population,
@@ -940,6 +948,36 @@ mod tests {
         let swe = swe.data().expect("SWE has data");
         assert!(countries.historical_world_population().is_empty());
         assert_eq!(swe.historical_years().count(), 0);
+    }
+
+    /// Once a save drops a country, the IDs after it no longer match their
+    /// index, in ascending or in any other order.
+    #[test]
+    fn lookup_ids_after_a_gap() {
+        for ids in [[0, 3, 9, 12], [0, 12, 3, 9]] {
+            let tag = |id| match id {
+                0 => "DUMMY",
+                3 => "SWE",
+                9 => "NOR",
+                _ => "DAN",
+            };
+            let tags: Vec<_> = ids.iter().map(|&id| format!("{id}={}", tag(id))).collect();
+            let database: Vec<_> = ids.iter().map(|id| format!("{id}=none")).collect();
+            let tags = tags.join(" ");
+            let data = format!(
+                "countries={{ tags={{ {tags} }} database={{ {} }} }}",
+                database.join(" ")
+            );
+            let allocator = arena_serde::Arena::new();
+            let countries = deserialize_countries(&data, &allocator);
+            for (id, tag) in [(0, "DUMMY"), (3, "SWE"), (9, "NOR"), (12, "DAN")] {
+                let idx = countries.get(CountryId::new(id)).expect("a listed ID");
+                assert_eq!(countries.index(idx).tag().to_str(), tag, "{tags}");
+            }
+            for id in [1, 4, 10, 13, u32::MAX] {
+                assert_eq!(countries.get(CountryId::new(id)), None, "{tags}");
+            }
+        }
     }
 
     #[test]
