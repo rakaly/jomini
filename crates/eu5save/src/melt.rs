@@ -353,7 +353,13 @@ where
             }
             Token::Bool(value) => wtr.write_bool(value)?,
             Token::Quoted(scalar) => {
-                if wtr.expecting_key() || known_unquote {
+                // From SAV02, keys like tags and names come from the string
+                // lookup table, and the only keys left as quoted strings are
+                // ones the game quotes, like the names of mods. Only the values
+                // of a key like `locations` are unquoted. At the start of a
+                // container a key can't be told from a value, but such a key
+                // holds only values.
+                if known_unquote && !wtr.expecting_key() {
                     wtr.write_unquoted(scalar.as_bytes())?;
                 } else {
                     wtr.write_quoted(scalar.as_bytes())?;
@@ -484,6 +490,64 @@ mod tests {
             out,
             "timeline_notes={\n\tkey=\"black_death\"\n\tlocation=4731\n}\n"
         );
+    }
+
+    fn quoted(data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&LexemeId::QUOTED.0.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        out.extend_from_slice(data);
+        out
+    }
+
+    /// `latest_mods_used={ "Better Road Builder"="1.6" "Urban Limit"="1.2" }`
+    fn mods_used() -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend_from_slice(&lookup(0));
+        data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+        data.extend_from_slice(&LexemeId::OPEN.0.to_le_bytes());
+        for (name, version) in [("Better Road Builder", "1.6"), ("Urban Limit", "1.2")] {
+            data.extend_from_slice(&quoted(name.as_bytes()));
+            data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+            data.extend_from_slice(&quoted(version.as_bytes()));
+        }
+        data.extend_from_slice(&LexemeId::CLOSE.0.to_le_bytes());
+        data
+    }
+
+    /// Every key stored as a quoted string is quoted, the first key of a
+    /// container included.
+    #[test]
+    fn test_quoted_keys() {
+        let resolver = LookupResolver(&["latest_mods_used"]);
+        let out = melt_body(&mods_used(), &resolver);
+        assert_eq!(
+            out,
+            "latest_mods_used={\n\t\"Better Road Builder\"=\"1.6\"\n\t\"Urban Limit\"=\"1.2\"\n}\n"
+        );
+    }
+
+    /// The first value of an array of quoted strings must stay a value and
+    /// follow the hint of the key that opened the array.
+    #[test]
+    fn test_quoted_array_values() {
+        let resolver = LookupResolver(&["enabled_dlcs", "locations"]);
+        for (key, expected) in [
+            (
+                0,
+                "enabled_dlcs={\n\t\"d000_shared\" \"d017_sacred_sites_pack\"\n}\n",
+            ),
+            (1, "locations={\n\td000_shared d017_sacred_sites_pack\n}\n"),
+        ] {
+            let mut data = Vec::new();
+            data.extend_from_slice(&lookup(key));
+            data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+            data.extend_from_slice(&LexemeId::OPEN.0.to_le_bytes());
+            data.extend_from_slice(&quoted(b"d000_shared"));
+            data.extend_from_slice(&quoted(b"d017_sacred_sites_pack"));
+            data.extend_from_slice(&LexemeId::CLOSE.0.to_le_bytes());
+            assert_eq!(melt_body(&data, &resolver), expected);
+        }
     }
 
     /// An array of strings must keep the hint of the key that opened it, and

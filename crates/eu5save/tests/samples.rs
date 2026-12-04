@@ -619,3 +619,68 @@ fn deserialization_regression_test(
     can_deserialize_meta(&save);
     can_deserialize_gamestate(&save, assertions);
 }
+
+/// Mod names are keys that the game quotes, and from SAV02 the binary format
+/// keeps them as the only keys stored as quoted strings.
+#[test]
+fn test_melt_quotes_mod_names() {
+    let resolver = &*TOKENS;
+    if resolver.is_empty() {
+        return;
+    }
+
+    let file = utils::request_file("SP_ironman_aa80180a-6b96-4666-a3f2-5d4587b0751e.eu5");
+    let save = Eu5File::from_file(file).unwrap();
+    let mut melted = Vec::new();
+    save.meta()
+        .unwrap()
+        .melt(MeltOptions::default(), resolver, &mut melted)
+        .unwrap();
+    let melted = Eu5File::from_slice(melted.as_slice()).unwrap();
+
+    #[derive(Debug, Deserialize)]
+    struct Meta {
+        metadata: Metadata,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Metadata {
+        playthrough_playset_info: PlaysetInfo,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct PlaysetInfo {
+        history_mods_used: Vec<HashMap<String, String>>,
+    }
+
+    let eu5save::SaveMetadataKind::Text(mut meta) = melted.meta().unwrap() else {
+        panic!("melted metadata should be text");
+    };
+    let meta: Meta = meta.deserializer().deserialize().unwrap();
+    let mods = meta
+        .metadata
+        .playthrough_playset_info
+        .history_mods_used
+        .into_iter()
+        .flat_map(|x| x.into_keys())
+        .collect::<HashSet<_>>();
+    assert!(mods.contains("AI Mercenary Restrictions"), "{mods:?}");
+    assert!(mods.contains("(1.2) Dense Tech Tree"), "{mods:?}");
+
+    let eu5save::SaveMetadataKind::Text(mut meta) = melted.meta().unwrap() else {
+        panic!("melted metadata should be text");
+    };
+    let mut text = Vec::new();
+    meta.read_to_end(&mut text).unwrap();
+    let text = String::from_utf8(text).unwrap();
+    let lines = text.lines().map(str::trim_start).collect::<Vec<_>>();
+    for name in &mods {
+        let quoted = format!("\"{name}\"=");
+        let unquoted = format!("{name}=");
+        assert!(lines.iter().any(|line| line.starts_with(&quoted)), "{name}");
+        assert!(
+            !lines.iter().any(|line| line.starts_with(&unquoted)),
+            "{name}"
+        );
+    }
+}
