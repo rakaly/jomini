@@ -323,6 +323,8 @@ where
         Ok(data)
     }
 
+    /// Melts a binary entry. Returns an error for a text entry; use
+    /// [`Eu4Zip::meta`] to melt the metadata of either encoding.
     pub fn melt<Resolver, Writer>(
         &mut self,
         options: MeltOptions,
@@ -349,6 +351,68 @@ where
 {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.reader.read(buf)
+    }
+}
+
+/// The `meta` entry of a compressed save, which knows its encoding.
+///
+/// Returned by [`Eu4Zip::meta`]. Melting it writes only the metadata, as a
+/// standalone text document that ends with the metadata's checksum, like the
+/// `meta` entry of a text save.
+///
+/// The entry is read once, so [`melt`](Self::melt) and
+/// [`deserialize`](Self::deserialize) consume it. Call [`Eu4Zip::meta`] again
+/// to read the metadata again.
+pub struct Eu4ZipMeta<R: Read> {
+    entry: Eu4ZipEntry<R>,
+    is_text: bool,
+}
+
+impl<R> Eu4ZipMeta<R>
+where
+    R: Read,
+{
+    /// Returns [`Encoding::TextZip`] or [`Encoding::BinaryZip`], the same as
+    /// [`Eu4Zip::encoding`]
+    pub fn encoding(&self) -> Encoding {
+        if self.is_text {
+            Encoding::TextZip
+        } else {
+            Encoding::BinaryZip
+        }
+    }
+
+    /// Deserializes the metadata, such as into [`Meta`]
+    pub fn deserialize<T, Resolver>(mut self, resolver: Resolver) -> Result<T, Eu4Error>
+    where
+        T: DeserializeOwned,
+        Resolver: TokenResolver,
+    {
+        self.entry.deserialize(resolver)
+    }
+
+    /// Writes the metadata as text: text metadata is copied as is, and binary
+    /// metadata is melted like [`Eu4ZipEntry::melt`]. Either way, the output
+    /// keeps the checksum.
+    ///
+    /// Text metadata ignores `options` and `resolver`, and its returned
+    /// document has no unknown tokens.
+    pub fn melt<Resolver, Writer>(
+        mut self,
+        options: MeltOptions,
+        resolver: Resolver,
+        mut output: Writer,
+    ) -> Result<MeltedDocument, Eu4Error>
+    where
+        Resolver: TokenResolver,
+        Writer: Write,
+    {
+        if self.is_text {
+            std::io::copy(&mut self.entry, &mut output)?;
+            Ok(MeltedDocument::new())
+        } else {
+            self.entry.melt(options, resolver, output)
+        }
     }
 }
 
@@ -441,6 +505,16 @@ where
         let reader = ZipEntryVerifier::new(reader, expected);
 
         Ok(Eu4ZipEntry { reader })
+    }
+
+    /// Returns the `meta` entry, which knows whether the save is text or
+    /// binary.
+    pub fn meta(&self) -> Result<Eu4ZipMeta<rawzip::ZipReader<&R>>, Eu4Error> {
+        let entry = self.get(Eu4FileEntryName::Meta)?;
+        Ok(Eu4ZipMeta {
+            entry,
+            is_text: self.is_text,
+        })
     }
 
     pub fn encoding(&self) -> Encoding {
@@ -837,21 +911,41 @@ mod tests {
         data
     }
 
-    fn melt_entries(meta: &[u8], gamestate: &[u8], ai: &[u8]) -> String {
-        let resolver = HashMap::from([
+    fn resolver() -> HashMap<u16, &'static str> {
+        HashMap::from([
             (0x3000, "is_random_new_world"),
             (0x3001, "players_countries"),
             (0x3002, "ai"),
             (0x3003, "checksum"),
-        ]);
+        ])
+    }
+
+    fn melt_entries(meta: &[u8], gamestate: &[u8], ai: &[u8]) -> String {
         let data = zip(&[("gamestate", gamestate), ("meta", meta), ("ai", ai)]);
         let file = Eu4File::from_slice(&data).unwrap();
         assert_eq!(file.encoding(), Encoding::BinaryZip);
 
         let mut output = Vec::new();
         let options = MeltOptions::new().on_failed_resolve(FailedResolveStrategy::Ignore);
-        file.melt(options, &resolver, &mut output).unwrap();
+        file.melt(options, resolver(), &mut output).unwrap();
         String::from_utf8(output).unwrap()
+    }
+
+    /// Melts only the `meta` entry of a zip of the given entries, returning
+    /// the entry's encoding and the melted output
+    fn melt_meta(meta: &[u8], gamestate: &[u8], ai: &[u8]) -> (Encoding, String) {
+        let data = zip(&[("gamestate", gamestate), ("meta", meta), ("ai", ai)]);
+        let file = Eu4File::from_slice(&data).unwrap();
+        let Eu4SliceFileKind::Zip(zip) = file.kind() else {
+            panic!("expected a zip");
+        };
+
+        let mut output = Vec::new();
+        let meta = zip.meta().unwrap();
+        let encoding = meta.encoding();
+        meta.melt(MeltOptions::new(), resolver(), &mut output)
+            .unwrap();
+        (encoding, String::from_utf8(output).unwrap())
     }
 
     #[test]
@@ -950,5 +1044,52 @@ mod tests {
             melted,
             "EU4txt\nis_random_new_world=yes\nai=yes\nchecksum=\"a\""
         );
+    }
+
+    #[test]
+    fn melt_binary_meta_only() {
+        let (encoding, melted) = melt_meta(
+            &entry(0x3000, YES),
+            &entry(0x3001, QUOTED),
+            &entry(0x3002, EMPTY),
+        );
+        assert_eq!(encoding, Encoding::BinaryZip);
+        assert_eq!(melted, "EU4txt\nis_random_new_world=yes\nchecksum=\"a\"");
+    }
+
+    #[test]
+    fn melt_text_meta_only() {
+        let meta = b"EU4txt\nis_random_new_world=yes\nchecksum=\"a\"\n";
+        let (encoding, melted) = melt_meta(
+            meta,
+            b"EU4txt\nplayers_countries={ }\n",
+            b"EU4txt\nai={ }\nchecksum=\"a\"\n",
+        );
+        assert_eq!(encoding, Encoding::TextZip);
+        assert_eq!(melted.as_bytes(), meta);
+    }
+
+    #[test]
+    fn deserialize_meta() {
+        #[derive(serde::Deserialize)]
+        struct Meta {
+            is_random_new_world: bool,
+        }
+
+        let binary = entry(0x3000, YES);
+        let text = b"EU4txt\nis_random_new_world=yes\nchecksum=\"a\"\n";
+        for meta in [binary.as_slice(), text] {
+            let data = zip(&[
+                ("gamestate", BIN_HEADER),
+                ("meta", meta),
+                ("ai", BIN_HEADER),
+            ]);
+            let file = Eu4File::from_slice(&data).unwrap();
+            let Eu4SliceFileKind::Zip(zip) = file.kind() else {
+                panic!("expected a zip");
+            };
+            let meta: Meta = zip.meta().unwrap().deserialize(resolver()).unwrap();
+            assert!(meta.is_random_new_world);
+        }
     }
 }
