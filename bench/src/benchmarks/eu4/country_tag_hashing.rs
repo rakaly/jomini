@@ -39,9 +39,9 @@ pub mod criterion_benches {
 
         let data = super::super::save("mp_Uesugi.eu4");
         let file_data = pdx_fixtures::tokens("eu4");
-        let segments = eu4save::SegmentedResolver::parse(file_data.as_slice()).unwrap();
+        let resolver = eu4save::BasicTokenResolver::from_text_lines(file_data.as_slice()).unwrap();
         let file = eu4save::Eu4File::from_slice(&data).unwrap();
-        let save = file.parse_save(segments.resolver()).unwrap();
+        let save = file.parse_save(&resolver).unwrap();
         let country_tags = save
             .game
             .countries

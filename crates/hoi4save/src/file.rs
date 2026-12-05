@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     fs::File,
     io::{self, Read, Write},
 };
@@ -10,7 +9,8 @@ use crate::{
 };
 use jomini::{
     binary::{BinaryFormatDeserializer, TokenResolver},
-    TextDeserializer, Utf8Encoding,
+    text::de::{ReaderSource, SliceSource, TextDeserializer},
+    Utf8Encoding,
 };
 use serde::de::DeserializeOwned;
 
@@ -110,9 +110,7 @@ impl<'a> Hoi4SliceFile<'a> {
         T: DeserializeOwned,
     {
         match &self.kind {
-            Hoi4SliceFileKind::Text(data) => {
-                Ok(TextDeserializer::from_slice(data.0, Utf8Encoding::new()).deserialize()?)
-            }
+            Hoi4SliceFileKind::Text(data) => Ok(data.deserializer().deserialize()?),
             Hoi4SliceFileKind::Binary(data) => data.clone().deserializer(resolver).deserialize(),
         }
     }
@@ -184,7 +182,7 @@ impl Hoi4FsFile {
         RES: TokenResolver,
     {
         match &mut self.kind {
-            Hoi4FsFileKind::Text(file) => file.as_ref().deserializer().deserialize(),
+            Hoi4FsFileKind::Text(file) => Ok(file.as_ref().deserializer().deserialize()?),
             Hoi4FsFileKind::Binary(file) => file.as_ref().deserializer(resolver).deserialize(),
         }
     }
@@ -219,8 +217,8 @@ impl<'a> Hoi4Text<'a> {
         self.0
     }
 
-    pub fn deserializer(&self) -> Hoi4Modeller<'a, HashMap<u16, String>> {
-        Hoi4Modeller::from_reader(Box::new(self.0), HashMap::new(), Encoding::Plaintext)
+    pub fn deserializer(&self) -> TextDeserializer<SliceSource<'a>, Utf8Encoding> {
+        TextDeserializer::from_slice(self.0, Utf8Encoding::new())
     }
 }
 
@@ -239,16 +237,9 @@ where
         Hoi4TextReader(&self.0)
     }
 
-    pub fn deserializer<'a>(self) -> Hoi4Modeller<'a, HashMap<u16, String>>
-    where
-        R: Read + 'a,
-    {
-        Hoi4Modeller::from_reader(self.0, HashMap::new(), Encoding::Plaintext)
+    pub fn deserializer(self) -> TextDeserializer<ReaderSource<R>, Utf8Encoding> {
+        TextDeserializer::from_reader(self.0, Utf8Encoding::new())
     }
-
-    // pub fn parse<T: DeserializeOwned>(&self) -> Result<T, Hoi4Error> {
-    //     self.deserializer().deserialize()
-    // }
 }
 
 impl<R: Read> Read for Hoi4TextReader<R> {

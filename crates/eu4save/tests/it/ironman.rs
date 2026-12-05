@@ -8,16 +8,17 @@ use eu4save::{
         CountryManaUsage, LedgerPoint, NationEvent, NationEventKind, NationEvents, PlayerHistory,
         Query,
     },
-    CountryTag, Encoding, Eu4Date, Eu4File, FailedResolveStrategy, MeltOptions, PdsDate,
-    ProvinceId, SegmentedResolver, SegmentedResolverBuilder,
+    BasicTokenResolver, CountryTag, Encoding, Eu4Date, Eu4File, FailedResolveStrategy, MeltOptions,
+    PdsDate, ProvinceId,
 };
 use highway::{HighwayHash, HighwayHasher};
+use jomini::binary::TokenResolver;
 use paste::paste;
 use std::{io::Cursor, sync::LazyLock};
 
-static TOKENS: LazyLock<SegmentedResolverBuilder> = LazyLock::new(|| {
+static TOKENS: LazyLock<BasicTokenResolver> = LazyLock::new(|| {
     let file_data = pdx_fixtures::tokens("eu4");
-    SegmentedResolver::parse(file_data.as_slice()).unwrap()
+    BasicTokenResolver::from_text_lines(file_data.as_slice()).unwrap()
 });
 
 macro_rules! skip_if_no_tokens {
@@ -33,7 +34,7 @@ fn test_eu4_bin() {
     skip_if_no_tokens!();
     let file = utils::request_file("ragusa2.bin.eu4");
     let file = Eu4File::from_file(file).unwrap();
-    let save = file.parse_save(&TOKENS.resolver()).unwrap();
+    let save = file.parse_save(&*TOKENS).unwrap();
     assert_eq!(file.encoding(), Encoding::BinaryZip);
     assert_eq!(save.meta.player, "CRO");
 
@@ -63,7 +64,7 @@ fn test_eu4_bin() {
     assert_eq!(expected_histories, histories);
 
     let mut output = Vec::new();
-    file.melt(MeltOptions::new(), TOKENS.resolver(), &mut output)
+    file.melt(MeltOptions::new(), &*TOKENS, &mut output)
         .unwrap();
     let checksum = HighwayHasher::default().hash256(output.as_slice());
     insta::assert_snapshot!(format!("{:016x}{:016x}{:016x}{:016x}", checksum[0], checksum[1], checksum[2], checksum[3]), @"83441f7282de4f211b37fba460ff71c55c91c7552e68ac8ac56f4700a124fa7a");
@@ -74,7 +75,7 @@ fn test_eu4_kandy_bin() {
     skip_if_no_tokens!();
     let file = utils::request_file("kandy2.bin.eu4");
     let file = Eu4File::from_file(file).unwrap();
-    let save = file.parse_save(&TOKENS.resolver()).unwrap();
+    let save = file.parse_save(&*TOKENS).unwrap();
     assert_eq!(file.encoding(), Encoding::BinaryZip);
     assert_eq!(save.meta.player, "BHA");
 
@@ -174,7 +175,7 @@ fn test_eu4_kandy_bin_zst() {
     skip_if_no_tokens!();
     let file = utils::request_file("kandy2.bin.zst.eu4");
     let file = Eu4File::from_file(file).unwrap();
-    let save = file.parse_save(&TOKENS.resolver()).unwrap();
+    let save = file.parse_save(&*TOKENS).unwrap();
     assert_eq!(file.encoding(), Encoding::BinaryZip);
     assert_eq!(save.meta.player, "BHA");
 }
@@ -186,8 +187,8 @@ fn test_eu4_same_campaign_id() {
     let file2 = utils::request_file("ita2_later.eu4");
     let file = Eu4File::from_file(file).unwrap();
     let file2 = Eu4File::from_file(file2).unwrap();
-    let save = file.parse_save(&TOKENS.resolver()).unwrap();
-    let save2 = file2.parse_save(&TOKENS.resolver()).unwrap();
+    let save = file.parse_save(&*TOKENS).unwrap();
+    let save2 = file2.parse_save(&*TOKENS).unwrap();
     assert_eq!(save.meta.campaign_id, save2.meta.campaign_id);
     assert!(save.meta.date < save2.meta.date);
 }
@@ -197,7 +198,7 @@ fn test_eu4_ita1() {
     skip_if_no_tokens!();
     let file = utils::request_file("ita1.eu4");
     let file = Eu4File::from_file(file).unwrap();
-    let save = file.parse_save(&TOKENS.resolver()).unwrap();
+    let save = file.parse_save(&*TOKENS).unwrap();
     assert_eq!(file.encoding(), Encoding::BinaryZip);
     assert_eq!(save.meta.player, "ITA");
     let settings = &save.game.gameplay_settings.options;
@@ -230,7 +231,7 @@ fn test_inheritance_values() {
     skip_if_no_tokens!();
     let file = utils::request_file("patch132.eu4");
     let file = Eu4File::from_file(file).unwrap();
-    let save = file.parse_save(&TOKENS.resolver()).unwrap();
+    let save = file.parse_save(&*TOKENS).unwrap();
     let query = Query::from_save(save);
 
     let inherit = query.inherit(&query.save_country(&"WUR".parse().unwrap()).unwrap());
@@ -253,13 +254,13 @@ fn test_roundtrip_melt() {
     let mut out = Cursor::new(Vec::new());
     file.melt(
         MeltOptions::new().on_failed_resolve(FailedResolveStrategy::Error),
-        TOKENS.resolver(),
+        &*TOKENS,
         &mut out,
     )
     .unwrap();
 
     let file = Eu4File::from_slice(out.get_ref().as_slice()).unwrap();
-    let save = file.parse_save(TOKENS.resolver()).unwrap();
+    let save = file.parse_save(&*TOKENS).unwrap();
     assert_eq!(file.encoding(), Encoding::Text);
     assert_eq!(save.meta.player, "BHA");
 }
@@ -279,11 +280,11 @@ macro_rules! ironman_test {
                 let mut out = Cursor::new(Vec::new());
                 file.melt(
                     MeltOptions::new().on_failed_resolve(FailedResolveStrategy::Error),
-                    &TOKENS.resolver(),
+                    &*TOKENS,
                     &mut out,
                 ).unwrap();
 
-                let save = file.parse_save(&TOKENS.resolver()).unwrap();
+                let save = file.parse_save(&*TOKENS).unwrap();
 
                 assert_eq!(file.encoding(), Encoding::BinaryZip);
                 let expected = $query;

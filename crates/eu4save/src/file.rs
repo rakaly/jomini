@@ -3,10 +3,12 @@ use crate::{
     flavor::Eu4Flavor,
     melt,
     models::{Eu4Save, GameState, Meta},
-    resolver::SegmentedResolver,
     Encoding, Eu4Error, Eu4ErrorKind, MeltOptions, MeltedDocument,
 };
-use jomini::{binary::TokenResolver, TextDeserializer};
+use jomini::{
+    binary::TokenResolver,
+    text::de::{SliceSource, TextDeserializer},
+};
 use rawzip::{CompressionMethod, FileReader, ReaderAt};
 use serde::de::DeserializeOwned;
 use std::{
@@ -69,8 +71,6 @@ impl Eu4File {
     }
 }
 
-static EMPTY_RESOLVER: SegmentedResolver<'static> = SegmentedResolver::empty();
-
 pub struct Eu4Text<'a>(&'a [u8]);
 
 impl<'a> Eu4Text<'a> {
@@ -78,8 +78,12 @@ impl<'a> Eu4Text<'a> {
         self.0
     }
 
-    pub fn deserializer(&self) -> Eu4Modeller<'a, &'static SegmentedResolver<'static>> {
-        Eu4Modeller::from_reader(Box::new(self.0), &EMPTY_RESOLVER).with_encoding(Encoding::Text)
+    /// Returns a text-only deserializer for the save.
+    ///
+    /// Callers that also deserialize with an [`Eu4Modeller`] can keep one
+    /// copy of the text model by using the modeller with [`Encoding::Text`].
+    pub fn deserializer(&self) -> TextDeserializer<SliceSource<'a>, Eu4Flavor> {
+        TextDeserializer::from_slice(self.0, Eu4Flavor::new())
     }
 }
 
@@ -168,9 +172,7 @@ impl<'a> Eu4SliceFile<'a> {
         Resolver: TokenResolver,
     {
         match &self.kind {
-            Eu4SliceFileKind::Text(data) => {
-                Ok(TextDeserializer::from_slice(data.0, Eu4Flavor::new()).deserialize()?)
-            }
+            Eu4SliceFileKind::Text(data) => Ok(data.deserializer().deserialize()?),
             Eu4SliceFileKind::Binary(data) => data.deserializer(resolver).deserialize(),
             Eu4SliceFileKind::Zip(archive) => {
                 let meta: Meta = archive.deserialize_entry(archive.meta, &resolver)?;
