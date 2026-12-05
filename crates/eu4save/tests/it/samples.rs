@@ -339,7 +339,7 @@ pub fn parse_multiplayer_saves() -> Result<(), Box<dyn Error>> {
     let mut output = Vec::new();
     file.melt(MeltOptions::new(), HashMap::<u16, &str>::new(), &mut output)?;
     let checksum = HighwayHasher::default().hash256(output.as_slice());
-    insta::assert_snapshot!(format!("{:016x}{:016x}{:016x}{:016x}", checksum[0], checksum[1], checksum[2], checksum[3]), @"c894bda05e79a131dad5419e4e909e3f2d58df1aea1922f938aaa70a52e44f8f");
+    insta::assert_snapshot!(format!("{:016x}{:016x}{:016x}{:016x}", checksum[0], checksum[1], checksum[2], checksum[3]), @"797b0e57554f23295207de558dcb4822d5544cba90203c1376072749ec317356");
 
     Ok(())
 }

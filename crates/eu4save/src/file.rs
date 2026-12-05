@@ -416,6 +416,34 @@ where
     }
 }
 
+/// Copies a text entry, leaving out the checksum on its last line.
+fn copy_without_checksum(mut reader: impl Read, mut output: impl Write) -> std::io::Result<()> {
+    // Holds back enough bytes for a line feed and the checksum line after it
+    const TAIL_LEN: usize = 64;
+
+    let mut buf = [0u8; 32 * 1024];
+    let mut tail = Vec::with_capacity(buf.len() + TAIL_LEN);
+    loop {
+        let read = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+
+        tail.extend_from_slice(&buf[..read]);
+        let flush = tail.len().saturating_sub(TAIL_LEN);
+        output.write_all(&tail[..flush])?;
+        tail.drain(..flush);
+    }
+
+    let end = match tail.iter().rposition(|&x| x == b'\n') {
+        Some(i) if tail[i + 1..].starts_with(b"checksum=") => i,
+        _ => tail.len(),
+    };
+    output.write_all(&tail[..end])
+}
+
 #[derive(Debug, Clone)]
 pub struct Eu4Zip<R> {
     archive: rawzip::ZipArchive<R>,
@@ -554,16 +582,24 @@ where
         Writer: Write,
     {
         if self.is_text {
-            let mut meta = self.get(Eu4FileEntryName::Meta)?;
-            std::io::copy(&mut meta, &mut output)?;
+            // Each entry ends in its own checksum, but like a save that is not
+            // compressed, and like a melted binary save, only the last entry
+            // keeps it.
+            let meta = self.get(Eu4FileEntryName::Meta)?;
+            copy_without_checksum(meta, &mut output)?;
 
             let mut header = [0u8; TXT_HEADER.len() + 1];
             let mut gamestate = self.get(Eu4FileEntryName::Gamestate)?;
             gamestate.read_exact(&mut header)?;
-            std::io::copy(&mut gamestate, &mut output)?;
+
+            // Entries don't end in a line feed, so one separates an entry from
+            // the key that starts the next.
+            output.write_all(b"\n")?;
+            copy_without_checksum(gamestate, &mut output)?;
 
             let mut ai = self.get(Eu4FileEntryName::Ai)?;
             ai.read_exact(&mut header)?;
+            output.write_all(b"\n")?;
             std::io::copy(&mut ai, &mut output)?;
 
             Ok(MeltedDocument::new())
@@ -1091,5 +1127,38 @@ mod tests {
             let meta: Meta = zip.meta().unwrap().deserialize(resolver()).unwrap();
             assert!(meta.is_random_new_world);
         }
+    }
+
+    #[test]
+    fn copy_without_checksum_across_reads() {
+        let body = "a=b\n".repeat(10_000);
+        let data = format!("{body}checksum=\"{}\"", "0".repeat(32));
+        let mut out = Vec::new();
+        copy_without_checksum(data.as_bytes(), &mut out).unwrap();
+        assert_eq!(out, body.trim_end_matches('\n').as_bytes());
+    }
+
+    #[test]
+    fn melt_text_like_uncompressed_save() {
+        // Like the game writes them, each entry ends in a checksum and not in
+        // a line feed
+        let data = zip(&[
+            (
+                "gamestate",
+                b"EU4txt\nplayers_countries={\n}\nchecksum=\"b\"",
+            ),
+            ("meta", b"EU4txt\ndate=1444.11.11\nchecksum=\"a\""),
+            ("ai", b"EU4txt\nai={\n}\nchecksum=\"c\""),
+        ]);
+        let file = Eu4File::from_slice(&data).unwrap();
+        assert_eq!(file.encoding(), Encoding::TextZip);
+
+        let mut output = Vec::new();
+        file.melt(MeltOptions::new(), HashMap::<u16, &str>::new(), &mut output)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "EU4txt\ndate=1444.11.11\nplayers_countries={\n}\nai={\n}\nchecksum=\"c\""
+        );
     }
 }
