@@ -15,7 +15,7 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 fn assets_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -54,17 +54,38 @@ fn log_access(name: &str) {
     log.write_all(format!("{name}\n").as_bytes()).unwrap();
 }
 
-/// Download a file into memory.
+/// Download a file into memory, verifying it against the `x-bz-content-sha1`
+/// header when present. The header hashes the stored bytes, so it does not
+/// apply to a content-encoded body. Transport errors and mismatches are retried.
 #[cfg(not(any(miri, target_family = "wasm")))]
 pub fn download(url: &str) -> Vec<u8> {
-    let resp = attohttpc::get(url)
-        .send()
-        .unwrap_or_else(|e| panic!("failed to download {url}: {e}"));
-    if !resp.is_success() {
-        panic!("expected HTTP 200 from {url}, got {}", resp.status());
+    for _ in 0..5 {
+        let resp = match attohttpc::get(url).send() {
+            Ok(resp) if resp.is_success() => resp,
+            Ok(resp) => panic!("expected HTTP 200 from {url}, got {}", resp.status()),
+            Err(e) => {
+                eprintln!("failed to download {url}: {e}");
+                continue;
+            }
+        };
+        let headers = resp.headers();
+        let expected = headers
+            .get("x-bz-content-sha1")
+            .filter(|_| !headers.contains_key("content-encoding"))
+            .cloned();
+        let data = match resp.bytes() {
+            Ok(data) => data,
+            Err(e) => {
+                eprintln!("failed to download {url}: {e}");
+                continue;
+            }
+        };
+        if expected.is_none_or(|x| x == sha1_smol::Sha1::from(&data).digest().to_string()) {
+            return data;
+        }
+        eprintln!("sha1 mismatch for {url}");
     }
-    resp.bytes()
-        .unwrap_or_else(|e| panic!("failed to download {url}: {e}"))
+    panic!("failed to download {url} after 5 attempts");
 }
 
 /// Wasm and miri have no network access, so a native run must fill the cache first.
@@ -80,13 +101,16 @@ pub fn request_file(game: &str, name: &str) -> File {
     log_access(name);
     let cache = assets_dir().join("saves").join(game).join(name);
     if !cache.exists() {
-        let _guard = FETCH.lock().unwrap();
+        let _guard = FETCH.lock().unwrap_or_else(PoisonError::into_inner);
         if !cache.exists() {
             println!("cache miss: {name}");
             let url = format!("https://cdn-dev.pdx.tools/{game}-saves/{name}");
             let data = download(&url);
-            std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
-            std::fs::write(&cache, data).unwrap();
+            let dir = cache.parent().unwrap();
+            std::fs::create_dir_all(dir).unwrap();
+            let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
+            std::fs::write(&tmp, data).unwrap();
+            std::fs::rename(&tmp, &cache).unwrap();
         }
     } else {
         println!("cache hit: {name}");
