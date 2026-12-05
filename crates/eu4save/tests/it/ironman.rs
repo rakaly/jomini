@@ -1,5 +1,6 @@
 use crate::utils;
 use eu4save::{
+    file::Eu4FsFileKind,
     models::{
         CountryEvent, GameDifficulty, ProvinceEvent, ProvinceEventValue, Regency,
         TaxManpowerModifier,
@@ -263,6 +264,35 @@ fn test_roundtrip_melt() {
     let save = file.parse_save(&*TOKENS).unwrap();
     assert_eq!(file.encoding(), Encoding::Text);
     assert_eq!(save.meta.player, "BHA");
+}
+
+#[test]
+fn test_melt_binary_meta() {
+    skip_if_no_tokens!();
+    let file = utils::request_file("kandy2.bin.eu4");
+    let file = Eu4File::from_file(file).unwrap();
+    let Eu4FsFileKind::Zip(zip) = file.kind() else {
+        panic!("Expected zip file");
+    };
+
+    let meta = zip.meta().unwrap();
+    let options = MeltOptions::new()
+        .verbatim(true)
+        .on_failed_resolve(FailedResolveStrategy::Error);
+    let mut melted = Vec::new();
+    meta.melt(options, &*TOKENS, &mut melted).unwrap();
+
+    // The melted meta ends with its checksum, which a full melt drops, and
+    // otherwise is where the full melt starts
+    let mut full = Vec::new();
+    file.melt(options, &*TOKENS, &mut full).unwrap();
+    let needle = b"\nchecksum=\"";
+    let checksum_at = melted
+        .windows(needle.len())
+        .rposition(|x| x == needle)
+        .unwrap();
+    assert!(!melted[checksum_at + 1..].contains(&b'\n'));
+    assert!(full.starts_with(&melted[..checksum_at]));
 }
 
 macro_rules! ironman_test {
