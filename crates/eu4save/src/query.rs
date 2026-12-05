@@ -301,7 +301,7 @@ pub struct ResolvedWarParticipants {
     pub participants: Vec<ResolvedWarParticipant>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 pub struct SaveCountry<'a> {
     pub id: usize,
