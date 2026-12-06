@@ -65,9 +65,6 @@ pub fn download(url: &str) -> Vec<u8> {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_secs(1 << (attempt - 1)));
         }
-        // Compression must stay on: without `Accept-Encoding`, the CDN decodes
-        // gzip-stored files and drops `content-encoding` but keeps the sha1 of
-        // the stored bytes, so every such file would fail verification.
         let resp = match attohttpc::get(url).allow_compression(true).send() {
             Ok(resp) if resp.is_success() => resp,
             Ok(resp) if is_transient(resp.status()) => {
