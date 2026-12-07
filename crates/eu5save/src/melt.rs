@@ -107,7 +107,8 @@ where
     Ok(doc)
 }
 
-/// How to write the value that comes after a given key.
+/// How to write the value that comes after a given key, and how to write the
+/// string itself when it is a value.
 ///
 /// The binary format does not say if a value is a date, an integer, or a
 /// quoted string, so the key gives the hint.
@@ -118,6 +119,9 @@ struct KeyHints {
     int: bool,
     quote: bool,
     unquote: bool,
+    /// The string can't be written unquoted and still be read back, like a
+    /// name a player typed with spaces in it.
+    must_quote: bool,
 }
 
 impl KeyHints {
@@ -130,39 +134,68 @@ impl KeyHints {
             number: matches!(key, "seed" | "random_count" | "random" | "name_index"),
             int: matches!(key, "resistance" | "percent" | "utility"),
             unquote: matches!(key, "locations"),
-            quote: matches!(
-                key,
-                "Adjective"
-                    | "adjective"
-                    | "base"
-                    | "bookmark_key"
-                    | "coa"
-                    | "country_name"
-                    | "custom_name"
-                    | "dna"
-                    | "female_names"
-                    | "first_name"
-                    | "flags"
-                    | "historical"
-                    | "icon"
-                    | "key"
-                    | "last_name"
-                    | "male_names"
-                    | "name_key"
-                    | "name"
-                    | "nickname"
-                    | "original_tag"
-                    | "override_adj"
-                    | "override_name"
-                    | "province_definition"
-                    | "regnal_name"
-                    | "script"
-                    | "tag"
-                    | "title"
-                    | "value"
-            ),
+            quote: is_enum_variant(key)
+                || matches!(
+                    key,
+                    "adjective"
+                        | "base"
+                        | "bookmark_key"
+                        | "cannot_be_cancelled_reason_key"
+                        | "coa"
+                        | "country_name"
+                        | "custom_name"
+                        | "dna"
+                        | "end_outcome"
+                        | "female_names"
+                        | "first_name"
+                        | "flags"
+                        | "from"
+                        | "graphical_cultures"
+                        | "historical"
+                        | "icon"
+                        | "important_country"
+                        | "key"
+                        | "last_name"
+                        | "male_names"
+                        | "name_key"
+                        | "name"
+                        | "nickname"
+                        | "original_tag"
+                        | "override_adj"
+                        | "override_name"
+                        | "possible_achievements"
+                        | "previous_tags"
+                        | "province_definition"
+                        | "regnal_name"
+                        | "saints_concept"
+                        | "script"
+                        | "subunit_name_2"
+                        | "tag"
+                        | "title"
+                        | "to"
+                        | "unique_names"
+                        | "value"
+                ),
+            must_quote: must_quote(key.as_bytes()),
         }
     }
+}
+
+/// Keys like `Custom_Name`, `Adjective` and `Base` are the map to localized names.
+fn is_enum_variant(key: &str) -> bool {
+    let key = key.as_bytes();
+    key.len() > 1 && key[0].is_ascii_uppercase() && key[1].is_ascii_lowercase()
+}
+
+fn must_quote(data: &[u8]) -> bool {
+    data.is_empty()
+        || data.iter().any(|&b| {
+            b.is_ascii_whitespace()
+                || matches!(
+                    b,
+                    b'"' | b'!' | b'#' | b';' | b'<' | b'=' | b'>' | b'[' | b']' | b'{' | b'}'
+                )
+        })
 }
 
 /// Decodes a number that has at most as many digits as every `f64` keeps. They are
@@ -257,7 +290,7 @@ where
                 known_unquote = hints.unquote;
                 known_quote = hints.quote;
                 wtr.write_unquoted(pending.as_bytes())?;
-            } else if known_quote {
+            } else if known_quote || cache.lookup(index, pending).must_quote {
                 wtr.write_quoted(pending.as_bytes())?;
             } else {
                 wtr.write_unquoted(pending.as_bytes())?;
@@ -359,7 +392,7 @@ where
                 // of a key like `locations` are unquoted. At the start of a
                 // container a key can't be told from a value, but such a key
                 // holds only values.
-                if known_unquote && !wtr.expecting_key() {
+                if known_unquote && !wtr.expecting_key() && !must_quote(scalar.as_bytes()) {
                     wtr.write_unquoted(scalar.as_bytes())?;
                 } else {
                     wtr.write_quoted(scalar.as_bytes())?;
@@ -397,7 +430,7 @@ where
                         known_unquote = hints.unquote;
                         known_quote = hints.quote;
                         wtr.write_unquoted(s.as_bytes())?
-                    } else if known_quote {
+                    } else if known_quote || cache.lookup(x, s).must_quote {
                         wtr.write_quoted(s.as_bytes())?
                     } else {
                         wtr.write_unquoted(s.as_bytes())?
@@ -581,6 +614,94 @@ mod tests {
 
         let out = melt_body(&data, &resolver);
         assert_eq!(out, "tag=\"SWE\"\nlast_stat_year=1341\n");
+    }
+
+    /// The keys of a localized name's arguments are enum variants, and the
+    /// game quotes their strings, the first key of a container included. A
+    /// number under such a key stays a number.
+    #[test]
+    fn test_enum_variant_keys() {
+        let resolver = LookupResolver(&[
+            "key",
+            "Custom_Name",
+            "Rafael the first",
+            "bases",
+            "Base",
+            "TOH",
+            "production_supplied",
+        ]);
+        let mut data = Vec::new();
+        for (map, variant, value) in [(0, 1, 2), (3, 4, 5)] {
+            data.extend_from_slice(&lookup(map));
+            data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+            data.extend_from_slice(&LexemeId::OPEN.0.to_le_bytes());
+            data.extend_from_slice(&lookup(variant));
+            data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+            data.extend_from_slice(&lookup(value));
+            data.extend_from_slice(&LexemeId::CLOSE.0.to_le_bytes());
+        }
+        data.extend_from_slice(&lookup(6));
+        data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+        data.extend_from_slice(&LexemeId::OPEN.0.to_le_bytes());
+        data.extend_from_slice(&lookup(4));
+        data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+        data.extend_from_slice(&LexemeId::F64.0.to_le_bytes());
+        data.extend_from_slice(&590_000i64.to_le_bytes());
+        data.extend_from_slice(&LexemeId::CLOSE.0.to_le_bytes());
+
+        let out = melt_body(&data, &resolver);
+        assert_eq!(
+            out,
+            "key={\n\tCustom_Name=\"Rafael the first\"\n}\nbases={\n\tBase=\"TOH\"\n}\nproduction_supplied={\n\tBase=5.9\n}\n"
+        );
+    }
+
+    #[test]
+    fn test_is_enum_variant() {
+        for key in ["Custom_Name", "Adjective", "Base", "First"] {
+            assert!(is_enum_variant(key), "{key}");
+        }
+        for key in ["SWE", "AAA43", "A", "custom_name", ""] {
+            assert!(!is_enum_variant(key), "{key}");
+        }
+    }
+
+    /// A string that can't be read back unquoted is quoted under any key, and
+    /// an identifier stays unquoted.
+    #[test]
+    fn test_must_quote_values() {
+        let resolver = LookupResolver(&["motto", "We Endure", "", "swe", "locations"]);
+        for (key, value, expected) in [
+            (0, 1, "motto=\"We Endure\"\n"),
+            (0, 2, "motto=\"\"\n"),
+            (0, 3, "motto=swe\n"),
+        ] {
+            let mut data = Vec::new();
+            data.extend_from_slice(&lookup(key));
+            data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+            data.extend_from_slice(&lookup(value));
+            assert_eq!(melt_body(&data, &resolver), expected);
+        }
+
+        // The first value of an array is held until the next token, and a
+        // quoted string under `locations` is unquoted only when it can be.
+        let mut data = Vec::new();
+        data.extend_from_slice(&lookup(4));
+        data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+        data.extend_from_slice(&LexemeId::OPEN.0.to_le_bytes());
+        data.extend_from_slice(&quoted(b"stockholm"));
+        data.extend_from_slice(&quoted(b"new york"));
+        data.extend_from_slice(&LexemeId::CLOSE.0.to_le_bytes());
+        data.extend_from_slice(&lookup(0));
+        data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+        data.extend_from_slice(&LexemeId::OPEN.0.to_le_bytes());
+        data.extend_from_slice(&lookup(1));
+        data.extend_from_slice(&lookup(3));
+        data.extend_from_slice(&LexemeId::CLOSE.0.to_le_bytes());
+        assert_eq!(
+            melt_body(&data, &resolver),
+            "locations={\n\tstockholm \"new york\"\n}\nmotto={\n\t\"We Endure\" swe\n}\n"
+        );
     }
 
     /// A number is written with the digits of its integer, up to the most digits
