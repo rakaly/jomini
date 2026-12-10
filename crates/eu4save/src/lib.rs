@@ -58,6 +58,8 @@ for inspiration.
 */
 
 mod country_tag;
+#[cfg(any(test, target_family = "wasm"))]
+mod crc;
 pub mod de;
 mod errors;
 mod eu4date;
