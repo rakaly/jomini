@@ -464,7 +464,10 @@ pub struct Province {
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 pub struct Modifier {
     pub modifier: String,
-    pub date: Eu4Date,
+    /// When the modifier expires: `-1.1.1` when it does not. Some modded
+    /// saves omit it.
+    #[serde(default)]
+    pub date: Option<Eu4Date>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -733,10 +736,133 @@ pub struct Country {
     pub diplomats: EnvoyGroup,
     #[jomini(default)]
     pub missionaries: EnvoyGroup,
+    /// The consort
+    pub queen: Option<ObjId>,
     /// Hired advisors. The record of each is in the
     /// [`ProvinceHistory::advisors`] of some province.
     #[jomini(duplicated, alias = "advisor")]
     pub advisors: Vec<ObjId>,
+    /// Event and timed modifiers. Opinion modifiers are elsewhere.
+    #[jomini(duplicated, alias = "modifier")]
+    pub modifiers: Vec<Modifier>,
+    #[jomini(duplicated, alias = "active_age_ability")]
+    pub active_age_abilities: Vec<String>,
+    #[jomini(duplicated, alias = "active_disaster")]
+    pub active_disasters: Vec<String>,
+    pub naval_doctrine: Option<String>,
+    #[jomini(default, deserialize_with = "deserialize_vec_pair")]
+    pub hidden_flags: Vec<(String, Eu4Date)>,
+    #[jomini(default, deserialize_with = "deserialize_vec_pair")]
+    pub variables: Vec<(String, f32)>,
+    /// Months added to the length of the golden era
+    #[jomini(default)]
+    pub extra_golden_era_months: i32,
+    #[jomini(default)]
+    pub num_expanded_administration: i32,
+    #[jomini(default, deserialize_with = "deserialize_token_bool")]
+    pub excommunicated: bool,
+    pub secondary_religion: Option<String>,
+    pub religious_school: Option<String>,
+    pub personal_deity: Option<String>,
+    pub fetishist_cult: Option<String>,
+    /// Religious reforms by reform group, like `inti_reforms`. Each flag is 1
+    /// when the reform at that position in the group's definition is passed.
+    #[jomini(default, deserialize_with = "deserialize_vec_pair")]
+    pub active_religious_reform: Vec<(String, Vec<u8>)>,
+    /// Religions a country has harmonized with, as indices into
+    /// [`GameState::religions`]
+    #[jomini(default)]
+    pub harmonized_religions: Vec<u16>,
+    /// Indices of the religion groups a country has harmonized with
+    #[jomini(default)]
+    pub harmonized_religion_groups: Vec<u16>,
+    /// The Orthodox icon in use, as an index from 0 into the icons in the order
+    /// of the game files
+    pub current_icon: Option<i32>,
+    /// Sikh teachings
+    #[jomini(default)]
+    pub teachings: Vec<String>,
+    #[jomini(default)]
+    pub karma: f32,
+    #[jomini(default)]
+    pub piety: f32,
+    #[jomini(default)]
+    pub patriarch_authority: f32,
+    #[jomini(default)]
+    pub harmony: f32,
+    #[jomini(default)]
+    pub doom: f32,
+    #[jomini(default)]
+    pub authority: f32,
+    pub fervor: Option<Fervor>,
+    #[jomini(duplicated, alias = "ancestor")]
+    pub ancestors: Vec<Ancestor>,
+    #[jomini(duplicated, alias = "faction")]
+    pub factions: Vec<Faction>,
+    pub parliament: Option<Parliament>,
+    pub native_policy: Option<i32>,
+    #[jomini(default)]
+    pub custom_national_ideas: Vec<CustomNationalIdea>,
+    /// Trade goods with a trading in bonus, as indices from 1 into the goods in
+    /// the order of the game files
+    #[jomini(default)]
+    pub traded_bonus: Vec<u16>,
+}
+
+#[derive(Debug, Clone, JominiDeserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct Fervor {
+    #[jomini(default)]
+    pub value: f32,
+    /// Active fervor aspects
+    #[jomini(duplicated, alias = "active")]
+    pub actives: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct Ancestor {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub personality: Option<String>,
+}
+
+/// A government faction, like the merchant republic guilds or the
+/// theocracy's clergy
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct Faction {
+    #[serde(alias = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub influence: f32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct Parliament {
+    /// The issue under debate
+    #[serde(default)]
+    pub active_parliament_issue: Option<ParliamentIssue>,
+    /// The last issue passed
+    #[serde(default)]
+    pub enacted_parliament_issue: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct ParliamentIssue {
+    pub which: String,
+    pub date: Eu4Date,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct CustomNationalIdea {
+    pub level: u8,
+    /// Position of the idea among the custom ideas of the game files
+    pub index: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -759,6 +885,26 @@ pub struct CountryGovernment {
     pub government: String,
     #[jomini(default)]
     pub reform_stack: CountryGovernmentReforms,
+    #[jomini(duplicated, alias = "mechanic_type")]
+    pub mechanics: Vec<GovernmentMechanic>,
+}
+
+/// A government mechanic, like `russian_mechanic`, and its powers
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct GovernmentMechanic {
+    pub mechanic_type: String,
+    /// Powers by name, like `russian_adm_power`
+    pub powers: Vec<(String, GovernmentPower)>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct GovernmentPower {
+    #[serde(default)]
+    pub power: f32,
+    #[serde(default, deserialize_with = "deserialize_token_bool")]
+    pub frozen: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -1065,6 +1211,8 @@ pub struct Estate {
     pub active_influences: Vec<i32>,
     #[jomini(default, duplicated, alias = "influence_modifier")]
     pub influence_modifiers: Vec<InfluenceModifier>,
+    #[jomini(default, duplicated, alias = "loyalty_modifier")]
+    pub loyalty_modifiers: Vec<InfluenceModifier>,
     #[jomini(default)]
     pub num_of_estate_agendas_completed: i32,
     #[jomini(default, deserialize_with = "deserialize_map_pair")]

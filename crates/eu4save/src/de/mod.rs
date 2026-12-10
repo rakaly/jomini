@@ -1,6 +1,7 @@
 mod alternating_key_values;
 mod country_history;
 mod gameplay_settings;
+mod government_mechanic;
 mod leader_kind;
 mod ledger_vec;
 mod list_overflow_byte;

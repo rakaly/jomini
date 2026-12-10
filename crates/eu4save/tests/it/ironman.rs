@@ -1108,6 +1108,43 @@ ironman_test!(
         );
         assert!(philosopher.female);
         assert_eq!(philosopher.hire_date, Some(Eu4Date::from_ymd(1597, 1, 30)));
+        assert_eq!(player.traded_bonus, vec![6]);
+        let vodka = player
+            .modifiers
+            .iter()
+            .find(|x| x.modifier == "rus_vodka_sales");
+        assert_eq!(vodka.unwrap().date, Some(Eu4Date::from_ymd(1614, 8, 23)));
+        assert_eq!(
+            player.active_age_abilities,
+            vec![
+                "ab_warscore_vs_religion",
+                "ab_institution_spread_from_true_faith",
+                "ab_siege_blockades",
+                "ab_prestige_per_development_from_conversion"
+            ]
+        );
+        assert_eq!(player.naval_doctrine.as_deref(), Some("merchant_navy"));
+
+        let turkey = query.country(&"TUR".parse().unwrap()).unwrap();
+        let mechanics: Vec<_> = turkey
+            .government
+            .iter()
+            .flat_map(|x| x.mechanics.iter())
+            .map(|x| {
+                let powers = x.powers.iter().map(|(name, x)| (name.as_str(), x.power));
+                (x.mechanic_type.as_str(), powers.collect::<Vec<_>>())
+            })
+            .collect();
+        assert_eq!(
+            mechanics,
+            vec![
+                (
+                    "ottoman_decadence_mechanic",
+                    vec![("ottoman_decadence", 0.174)]
+                ),
+                ("devshirme_mechanic", vec![])
+            ]
+        );
 
         let m = query.country_mana_breakdown(player);
 
@@ -1176,6 +1213,18 @@ ironman_test!(
     },
     |query: Query, melted_data: &[u8]| {
         assert_eq!(query.save().game.random_world, Some(381160688));
+
+        // The game writes this boolean as a token
+        assert!(
+            query
+                .country(&"SAV".parse().unwrap())
+                .unwrap()
+                .excommunicated
+        );
+        let aztec = query.country(&"AZT".parse().unwrap()).unwrap();
+        let ideas = &aztec.custom_national_ideas;
+        assert_eq!(ideas.len(), 10);
+        assert_eq!((ideas[0].level, ideas[0].index), (2, 123));
 
         // The meta entry ends in a scalar, so the gamestate must start on a new line
         let boundary =
