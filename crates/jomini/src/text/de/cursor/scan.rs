@@ -52,6 +52,12 @@ impl Tok {
         Tok::new(Kind::Unquoted, at, at, at)
     }
 
+    /// An open token at `at`.
+    #[inline]
+    pub fn open(at: usize) -> Self {
+        Tok::punct(Kind::Open, at, 1)
+    }
+
     /// A close token at `at`.
     #[inline]
     pub fn close(at: usize) -> Self {
@@ -254,6 +260,22 @@ pub(crate) fn token_fast(window: &[u8]) -> Option<Tok> {
             return None;
         }
     }
+}
+
+/// The unquoted scalar whose first byte is at `at`, when it starts with a
+/// frequent byte and the window has the byte after it.
+#[inline(always)]
+pub(crate) fn unquoted_at(window: &[u8], at: usize) -> Option<Tok> {
+    let rest = window.get(at..)?;
+    if !matches!(rest.first()?, b'a'..=b'z' | b'0'..=b'9' | b'A'..=b'Z' | b'-') {
+        return None;
+    }
+    let len = rest.iter().position(|&x| is_boundary(x))?;
+    let end = at + len;
+
+    // A space after a scalar is consumed with it, as by `token_fast`.
+    let next = end + usize::from(rest[len] == b' ');
+    Some(Tok::new(Kind::Unquoted, at, end, next))
 }
 
 /// Scan the token that starts after the whitespace at `window[at..]` into
