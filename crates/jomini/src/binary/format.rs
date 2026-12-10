@@ -598,8 +598,27 @@ where
             LexemeId::QUOTED | LexemeId::UNQUOTED | LexemeId::STR_SAV03 => {
                 visitor.visit_bytes(source.read_bstr()?)
             }
+            LexemeId(token) if token > LexemeId::STR_SAV03.0 => {
+                cx.format().resolve_token(token, visitor)
+            }
             _ => Self::dispatch(cx, id, visitor),
         }
+    }
+
+    #[inline]
+    fn deserialize_identifier<'de, V>(
+        cx: &mut BinaryFormatContext<'_, 'de, Self>,
+        visitor: V,
+    ) -> Result<V::Value, Error>
+    where
+        V: PdxVisitor<'de>,
+    {
+        let id = cx.source().read_lexeme_id()?;
+        if id.0 > LexemeId::STR_SAV03.0 {
+            // Most keys are ids past the last lexeme with a payload.
+            return cx.format().resolve_token(id.0, visitor);
+        }
+        Self::dispatch(cx, id, visitor)
     }
 
     #[inline]
@@ -617,6 +636,22 @@ where
 }
 
 fn skip_standard(source: &mut ParserSource<'_>) -> Result<(), Error> {
+    // Most skipped values are a scalar of a fixed size, so one bounds check does.
+    if let Some(d) = source.window().first_chunk::<10>() {
+        let id = LexemeId::new(u16::from_le_bytes([d[0], d[1]]));
+        if !matches!(
+            id,
+            LexemeId::OPEN
+                | LexemeId::QUOTED
+                | LexemeId::UNQUOTED
+                | LexemeId::STR_SAV03
+                | LexemeId::RGB
+        ) {
+            source.advance(2 + id.payload_len());
+            return Ok(());
+        }
+    }
+
     let id = source.read_lexeme_id()?;
     Ok(source.skip_value(id)?)
 }

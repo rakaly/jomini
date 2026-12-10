@@ -603,6 +603,14 @@ impl<'a> ParserSource<'a> {
         // skipping a token is pure register arithmetic. Round-tripping the
         // source pointer through memory on every token (load `ptr`/`end`, store
         // the advanced `ptr`) dominated this loop's instruction count.
+        //
+        // The next lexeme starts where this one ends, so each id waits on the
+        // length of the lexeme before it. Adding a constant on a predicted
+        // branch, instead of a length from the data or a table, lets the
+        // processor read ahead. So the lexemes that make up most of a save have
+        // their own branch, including three byte strings, which are tags.
+        const TAG: u32 = (3 << 16) | LexemeId::QUOTED.0 as u32;
+
         let mut depth = 1usize;
         loop {
             // Raw window pointer; the borrow ends with this statement so the
@@ -618,10 +626,16 @@ impl<'a> ParserSource<'a> {
             // needs no per-token bounds checks.
             while i + 10 <= len {
                 // SAFETY: `i + 10 <= len` from the loop condition.
-                let id = LexemeId::new(u16::from_le_bytes(unsafe {
-                    [*base.add(i), *base.add(i + 1)]
-                }));
+                let head = u32::from_le_bytes(unsafe { *base.add(i).cast::<[u8; 4]>() });
+                if head == TAG {
+                    i += 7;
+                    continue;
+                }
+
+                let id = LexemeId::new(head as u16);
                 match id {
+                    LexemeId::I32 => i += 6,
+                    LexemeId::EQUAL => i += 2,
                     LexemeId::OPEN => {
                         i += 2;
                         depth += 1;
@@ -900,7 +914,8 @@ impl BinarySourceExt for ParserSource<'_> {
     fn next_lexeme_if(&mut self, id: LexemeId) -> Result<bool, ParserError> {
         let found = self.peek_lexeme_id()? == Some(id);
         if found {
-            self.take::<2>()?;
+            // SAFETY: the window holds the id that was peeked.
+            unsafe { self.advance_unchecked(2) };
         }
         Ok(found)
     }
@@ -1037,8 +1052,11 @@ mod tests {
 
     #[test]
     fn skip_value_skips_nested_containers_and_long_strings() {
-        // { id={ "aaaa..." rgb { 1 2 3 } f64 } } 0x1234
-        let mut data = vec![0x03, 0, 0x2d, 0x28, 0x01, 0, 0x03, 0, 0x0f, 0, 100, 0];
+        // { id={ "SWE" i32 "aaaa..." rgb { 1 2 3 } f64 } } 0x1234
+        let mut data = vec![0x03, 0, 0x2d, 0x28, 0x01, 0, 0x03, 0];
+        data.extend([0x0f, 0, 3, 0, b'S', b'W', b'E']);
+        data.extend([0x0c, 0, 4, 0, 4, 0]);
+        data.extend([0x0f, 0, 100, 0]);
         data.extend([b'a'; 100]);
         data.extend([0x43, 0x02, 0x03, 0]);
         for _ in 0..3 {
