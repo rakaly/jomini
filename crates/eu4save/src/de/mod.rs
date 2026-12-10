@@ -12,7 +12,6 @@ mod province_history;
 mod relations;
 mod token_bool;
 mod trade_node;
-mod utf8_string;
 mod vec_pair;
 mod war_history;
 mod yes_map;
@@ -24,7 +23,6 @@ pub(crate) use map_capacity::*;
 pub(crate) use map_pair::*;
 pub(crate) use relations::*;
 pub(crate) use token_bool::*;
-pub(crate) use utf8_string::*;
 pub use vec_pair::*;
 pub(crate) use yes_map::*;
 

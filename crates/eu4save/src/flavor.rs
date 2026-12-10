@@ -1,11 +1,18 @@
-use jomini::{binary::BinaryFlavor, Encoding, Windows1252Encoding};
+use jomini::{binary::BinaryFlavor, Encoding, Utf8Encoding, Windows1252Encoding};
+use std::borrow::Cow;
 
 /// The eu4 binary flavor and text encoding
 ///
-/// Strings are Windows-1252, except for strings from the Japanese and Chinese
-/// localization mods (both built on EU4dll), which escape UCS-2 code points
-/// behind the control bytes `0x10` to `0x13`. Vanilla saves never contain
-/// these bytes, so each string is detected and decoded on its own.
+/// Strings are Windows-1252, except for:
+///
+/// - Strings from the Japanese and Chinese localization mods (both built on
+///   EU4dll), which escape UCS-2 code points behind the control bytes `0x10` to
+///   `0x13`. Vanilla saves never contain these bytes.
+/// - UTF-8 that the game copies as is, like the names of players, mods, and save
+///   files, and names from game files that are UTF-8. The game shows these
+///   wrong, but other text is hardly ever valid UTF-8.
+///
+/// So each string is detected and decoded on its own.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Eu4Flavor(Windows1252Encoding);
 
@@ -51,7 +58,7 @@ fn is_plain(data: &[u8]) -> bool {
 
 impl Encoding for Eu4Flavor {
     #[inline]
-    fn decode<'a>(&self, data: &'a [u8]) -> std::borrow::Cow<'a, str> {
+    fn decode<'a>(&self, data: &'a [u8]) -> Cow<'a, str> {
         // Nearly all strings are plain ascii, which need no conversion
         if is_plain(data) {
             // Checking the last byte first takes fewer instructions in wasm
@@ -61,15 +68,24 @@ impl Encoding for Eu4Flavor {
             };
             debug_assert!(std::str::from_utf8(trimmed).is_ok());
             // SAFETY: every byte is ascii, and ascii is a subset of utf-8
-            let s = unsafe { std::str::from_utf8_unchecked(trimmed) };
-            std::borrow::Cow::Borrowed(s)
-        } else if data.iter().any(|&b| is_eu4dll_escape(b)) {
-            // EU4dll escapes can start anywhere in a string, such as a Latin
-            // family name followed by a localized suffix
-            std::borrow::Cow::Owned(decode_eu4_escaped_text(data))
+            Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(trimmed) })
         } else {
-            self.0.decode(data)
+            decode_special(data)
         }
+    }
+}
+
+/// Decodes a string that is not plain.
+#[inline(never)]
+fn decode_special(data: &[u8]) -> Cow<'_, str> {
+    if data.iter().any(|&b| is_eu4dll_escape(b)) {
+        // EU4dll escapes can start anywhere in a string, such as a Latin
+        // family name followed by a localized suffix
+        Cow::Owned(decode_eu4_escaped_text(data))
+    } else if std::str::from_utf8(data).is_ok() {
+        Utf8Encoding::decode(data)
+    } else {
+        Windows1252Encoding::decode(data)
     }
 }
 
@@ -101,42 +117,40 @@ impl BinaryFlavor for Eu4Flavor {
 /// https://github.com/matanki-saito/EU4dll/blob/4b5e5e16ec09c6977f1c96dabc7e6bab16590b02/Plugin64/escape_tool.cpp
 ///
 /// The author describes the encoding as: "Escaped Text -> wide char (ucs2) -> UTF 8"
+///
+/// The text between escapes is UTF-8 when it is valid, and else Windows-1252.
 #[cold]
 pub fn decode_eu4_escaped_text(mut input: &[u8]) -> String {
-    const ELLIPSIS: u32 = '…' as u32;
+    const ELLIPSIS: u16 = '…' as u16;
     let mut wide_chars = Vec::with_capacity(input.len());
 
-    while let Some((&cp, rest)) = input.split_first() {
-        input = rest;
-        let code_point = match cp {
-            0x10..=0x13 => {
-                match input.split_first_chunk::<2>() {
-                    None => ELLIPSIS,
-                    Some(([low, high], rest)) => {
-                        input = rest;
-                        let mut sp = (u32::from(*high) << 8) + u32::from(*low);
+    while !input.is_empty() {
+        let escape = input.iter().position(|&b| is_eu4dll_escape(b));
+        let (text, rest) = input.split_at(escape.unwrap_or(input.len()));
+        match std::str::from_utf8(text) {
+            Ok(text) => wide_chars.extend(text.encode_utf16()),
+            Err(_) => wide_chars.extend(text.iter().map(|&b| cp1252_to_ucs2(b) as u16)),
+        }
 
-                        // Apply escape transformations
-                        sp = match cp {
-                            0x10 => sp,
-                            0x11 => sp.saturating_sub(0xE),
-                            0x12 => sp.saturating_add(0x900),
-                            0x13 => sp.saturating_add(0x8F2),
-                            _ => sp,
-                        };
-
-                        if sp > 0xFFFF {
-                            ELLIPSIS
-                        } else {
-                            sp
-                        }
-                    }
-                }
-            }
-            _ => cp1252_to_ucs2(cp),
+        let Some((&escape, rest)) = rest.split_first() else {
+            break;
         };
+        let Some(([low, high], after)) = rest.split_first_chunk::<2>() else {
+            wide_chars.push(ELLIPSIS);
+            input = rest;
+            continue;
+        };
+        input = after;
 
-        wide_chars.push(code_point as u16);
+        // Apply escape transformations
+        let sp = u32::from(u16::from_le_bytes([*low, *high]));
+        let sp = match escape {
+            0x11 => sp.saturating_sub(0xE),
+            0x12 => sp + 0x900,
+            0x13 => sp + 0x8F2,
+            _ => sp,
+        };
+        wide_chars.push(u16::try_from(sp).unwrap_or(ELLIPSIS));
     }
 
     // Trailing whitespace is trimmed after the decode, as the last byte of
@@ -258,5 +272,29 @@ mod tests {
 
         // The trailing space is the high byte of the em dash escape
         assert_eq!(flavor.decode(b"a\x10\x14\x20"), "a\u{2014}");
+    }
+
+    #[test]
+    fn eu4_utf8_text() {
+        let flavor = Eu4Flavor::new();
+        let decode = |data| flavor.decode(data).into_owned();
+        assert_eq!(decode("女仆事件框/Event ".as_bytes()), "女仆事件框/Event");
+        assert_eq!(decode("Sneak 1 👉 2".as_bytes()), "Sneak 1 👉 2");
+
+        // A player name that EU4dll escaped the end of
+        assert_eq!(
+            decode("千刃桃\x10\x07\x7f\x10\x05Z4".as_bytes()),
+            "千刃桃缇娅4"
+        );
+        assert_eq!(decode("👉\x10\x07\x7f".as_bytes()), "👉缇");
+    }
+
+    #[test]
+    fn eu4_invalid_utf8_is_windows1252() {
+        let flavor = Eu4Flavor::new();
+        assert_eq!(flavor.decode(b"Caf\xe9"), "Café");
+        assert_eq!(flavor.decode(b"\xc3\xa9 \xe9"), "Ã© é");
+        assert_eq!(flavor.decode(b"\xe9\x10\x07\x7f\xc3\xa9"), "é缇é");
+        assert_eq!(flavor.decode(b"\xe9\x10\x07"), "é…\u{7}");
     }
 }
