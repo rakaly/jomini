@@ -644,6 +644,19 @@ pub(crate) fn skip_block(window: &[u8], state: &mut Skip) -> Result<usize, usize
                 {
                     let data = u64::from_le_bytes(*chunk);
 
+                    // Most words have none of the bytes, which fewer
+                    // instructions find than where they are. The sum is for
+                    // `{`, `}`, and above, and the difference is for a quote
+                    // or `#`. A carry or a borrow only adds to the words that
+                    // are looked at.
+                    let brace = data.wrapping_add(repeat_byte(0x80 - b'{'));
+                    let quote =
+                        ((data | repeat_byte(1)) ^ repeat_byte(b'#')).wrapping_sub(repeat_byte(1));
+                    if (brace | quote) & repeat_byte(0x80) == 0 {
+                        i += 8;
+                        continue;
+                    }
+
                     // A quote and a `#` differ only in their lowest bit.
                     let quote_or_comment = Matches::new(data | repeat_byte(1), b'#');
                     let open = Matches::new(data, b'{');
