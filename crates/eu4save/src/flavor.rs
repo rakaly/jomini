@@ -16,11 +16,11 @@ impl Eu4Flavor {
     }
 }
 
-/// Returns true when every byte is ascii and none is a control byte, which
-/// include the ones that start an EU4dll escape.
+/// Returns true when every byte is ascii and none is below a space, as are the
+/// control bytes that start an EU4dll escape.
 ///
-/// Most strings are short, and wasm is built without SIMD, so bytes are looked
-/// at eight at a time instead of in a loop that vectorizes.
+/// Most strings are short, and wasm has no SIMD by default, so bytes are looked
+/// at eight at a time instead of relying on a loop that vectorizes.
 #[inline(always)]
 fn is_plain(data: &[u8]) -> bool {
     /// Nonzero when a byte is below a space or not ascii.
@@ -54,6 +54,7 @@ impl Encoding for Eu4Flavor {
     fn decode<'a>(&self, data: &'a [u8]) -> std::borrow::Cow<'a, str> {
         // Nearly all strings are plain ascii, which need no conversion
         if is_plain(data) {
+            // Checking the last byte first takes fewer instructions in wasm
             let trimmed = match data.last() {
                 Some(b) if b.is_ascii_whitespace() => data.trim_ascii_end(),
                 _ => data,
@@ -185,6 +186,30 @@ fn cp1252_to_ucs2(cp: u8) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_decode_matches_windows1252() {
+        let flavor = Eu4Flavor::new();
+        for len in 0..=40 {
+            for fill in *b"a " {
+                let mut data = vec![fill; len];
+                assert_eq!(flavor.decode(&data), Windows1252Encoding::decode(&data));
+                for i in 0..len {
+                    for b in (0..=u8::MAX).filter(|&b| !is_eu4dll_escape(b)) {
+                        data[i] = b;
+                        let actual = flavor.decode(&data);
+                        let expected = Windows1252Encoding::decode(&data);
+                        assert_eq!(actual, expected, "{b:x} at {i} of {len}");
+                        assert_eq!(
+                            matches!(actual, std::borrow::Cow::Borrowed(_)),
+                            matches!(expected, std::borrow::Cow::Borrowed(_)),
+                        );
+                    }
+                    data[i] = fill;
+                }
+            }
+        }
+    }
 
     #[test]
     fn test_is_plain() {
