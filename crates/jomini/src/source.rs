@@ -1092,6 +1092,50 @@ mod tests {
         }
     }
 
+    /// The fast loop of a skip ends like one careful step at a time does.
+    #[quickcheck_macros::quickcheck]
+    fn skip_value_is_the_same_as_steps(choices: Vec<usize>, cut: usize) {
+        // The payloads hold the ids of an open and a close.
+        const LEXEMES: &[&[u8]] = &[
+            b"\x03\0",
+            b"\x03\0",
+            b"\x04\0",
+            b"\x01\0",
+            b"\x2d\x28",
+            b"\x0f\0\x03\0\x04\0\x04",
+            b"\x0f\0\x04\0\x04\0\x04\0",
+            b"\x17\0\x03\0\x03\0\x03",
+            b"\x5e\x0d\x03\0\x04\0\x04",
+            b"\x0c\0\x04\0\x04\0",
+            b"\x14\0\x03\0\x03\0",
+            b"\x0e\0\x04",
+            b"\x67\x01\x04\0\x04\0\x04\0\x04\0",
+            b"\x40\x0d\x04",
+            b"\x4e\x0d\x04\0\x04\0\x04\0\x04",
+            b"\x43\x02\x03\0\x14\0\0\0\0\0\x14\0\0\0\0\0\x14\0\0\0\0\0\x04\0",
+        ];
+
+        let lexemes = choices.iter().map(|x| LEXEMES[x % LEXEMES.len()]);
+        let data = lexemes.collect::<Vec<_>>().concat();
+        // An allocation of its own lets miri see a read past the end.
+        let data: Box<[u8]> = data[..data.len().saturating_sub(cut % 10)].into();
+
+        let mut steps = ParserSource::from_slice(&data);
+        let mut stepped = Ok(());
+        let mut depth = 1;
+        while depth > 0 && stepped.is_ok() {
+            stepped = steps.skip_step(&mut depth);
+        }
+        let stepped = stepped.map_err(|e| (e.kind(), e.position()));
+
+        let (slice, stream) = parsers(&data, 7, 17);
+        for mut source in [slice, stream] {
+            let skipped = source.skip_value(LexemeId::OPEN);
+            assert_eq!(skipped.map_err(|e| (e.kind(), e.position())), stepped);
+            assert_eq!(source.position(), steps.position());
+        }
+    }
+
     #[test]
     fn read_bstr_of_a_cut_string_is_eof() {
         let data = [5, 0, b'h', b'e', b'l', b'l', b'o'];

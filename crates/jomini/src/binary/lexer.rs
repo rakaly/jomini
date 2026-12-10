@@ -154,6 +154,9 @@ impl LexemeId {
     /// Length-prefixed string (EU5 SAV03, ID 0x0d5e).
     pub const STR_SAV03: LexemeId = LexemeId::new(0x0d5e);
 
+    /// The largest id above, so a larger one is a token without a payload.
+    pub(crate) const LAST: LexemeId = LexemeId::STR_SAV03;
+
     /// Construct a new [LexemeId] from a 16bit value
     #[inline]
     pub const fn new(x: u16) -> Self {
@@ -255,8 +258,8 @@ impl LexemeId {
 }
 
 /// The payload size of each lexeme with a constant size, by id.
-static PAYLOAD_SIZES: [u8; (LexemeId::STR_SAV03.0 as usize) + 1] = {
-    let mut t = [0u8; (LexemeId::STR_SAV03.0 as usize) + 1];
+static PAYLOAD_SIZES: [u8; (LexemeId::LAST.0 as usize) + 1] = {
+    let mut t = [0u8; (LexemeId::LAST.0 as usize) + 1];
     t[LexemeId::U32.0 as usize] = 4;
     t[LexemeId::I32.0 as usize] = 4;
     t[LexemeId::F32.0 as usize] = 4;
@@ -294,7 +297,8 @@ static PAYLOAD_SIZES: [u8; (LexemeId::STR_SAV03.0 as usize) + 1] = {
     t
 };
 
-// The unsafe reads of `ParserSource::skip_container` rely on this limit.
+// The unsafe reads of `ParserSource::skip_container` rely on this limit, and so
+// does `skip_standard`.
 const _: () = {
     let mut i = 0;
     while i < PAYLOAD_SIZES.len() {
