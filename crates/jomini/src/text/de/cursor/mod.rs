@@ -173,7 +173,7 @@ impl<R: Read, E> TextDeserializer<ReaderSource<R>, E> {
         T::deserialize(self)
     }
 
-    /// Deserialize data from `reader` with a 32 KiB buffer.
+    /// Deserialize data from `reader` with a 128 KiB buffer.
     pub fn from_reader(reader: R, encoding: E) -> Self {
         Self::new(ReaderSource::new(reader), encoding)
     }

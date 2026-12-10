@@ -9,7 +9,7 @@
 //! # Read a large or compressed save
 //!
 //! Pass a file or a decompression reader to [`TextDeserializer::from_reader`].
-//! It buffers 32 KiB of input. To set the buffer size, pass a vector of that
+//! It buffers 128 KiB of input. To set the buffer size, pass a vector of that
 //! length to [`TextDeserializer::from_reader_with_buf`]. If a token and its
 //! lookahead exceed the buffer, deserialization returns
 //! [`BufferTooSmall`](crate::ErrorKind::BufferTooSmall). Retry from the start

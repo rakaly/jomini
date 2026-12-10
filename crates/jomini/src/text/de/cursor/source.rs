@@ -156,9 +156,9 @@ pub struct ReaderSource<R> {
 }
 
 impl<R: Read> ReaderSource<R> {
-    /// Read from `reader` with a 32 KiB buffer.
+    /// Read from `reader` with a 128 KiB buffer.
     pub(crate) fn new(reader: R) -> Self {
-        Self::with_buf(reader, vec![0; 32 * 1024])
+        Self::with_buf(reader, vec![0; 128 * 1024])
     }
 
     /// Read from `reader` into `buf`, whose length is the capacity.
