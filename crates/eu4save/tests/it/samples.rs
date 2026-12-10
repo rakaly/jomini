@@ -547,6 +547,9 @@ fn test_eu4_modifier_sources() -> Result<(), Box<dyn Error>> {
     // The third icon (Pancreator), and the goods wine and glass
     assert_eq!(tre.current_icon, Some(2));
     assert_eq!(country("ITA").traded_bonus, vec![2, 27]);
+    let rus = country("RUS").active_relations.iter();
+    let truces: Vec<_> = rus.filter(|x| x.1.truce).map(|x| x.0.as_str()).collect();
+    assert_eq!(truces, ["KOR", "MNG", "MIN", "QIC"]);
     assert_eq!(
         tre.hidden_flags[0],
         (String::from("has_won_war"), Eu4Date::from_ymd(1660, 11, 27))
