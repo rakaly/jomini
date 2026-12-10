@@ -20,6 +20,13 @@ where
         {
             Ok(v == "yes")
         }
+
+        fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(v)
+        }
     }
 
     deserializer.deserialize_any(TokenBoolVisitor)

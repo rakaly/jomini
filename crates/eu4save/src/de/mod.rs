@@ -1,6 +1,7 @@
 mod alternating_key_values;
 mod country_history;
 mod gameplay_settings;
+mod government_mechanic;
 mod leader_kind;
 mod ledger_vec;
 mod list_overflow_byte;
@@ -25,6 +26,7 @@ pub(crate) use utf8_string::*;
 pub use vec_pair::*;
 pub(crate) use yes_map::*;
 
+use crate::CountryTag;
 use serde::{Deserialize, Deserializer};
 
 pub(crate) fn empty_string_is_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -37,4 +39,13 @@ where
     } else {
         Ok(Some(s))
     }
+}
+
+/// Reads the `---` tag as `None`
+pub(crate) fn none_tag_is_none<'de, D>(deserializer: D) -> Result<Option<CountryTag>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let tag = CountryTag::deserialize(deserializer)?;
+    Ok(Some(tag).filter(CountryTag::is_some))
 }

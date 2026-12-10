@@ -1,5 +1,5 @@
 use eu4save::{
-    models::{CountryEvent, Eu4Save},
+    models::{Advisor, CountryEvent, Eu4Save},
     Eu4Date,
 };
 use std::fs::File;
@@ -26,5 +26,15 @@ pub fn history_ruler<'a>(save: &'a Eu4Save, tag: &str, date: &str, name: &str) -
         .filter(|(x, _)| *x == date)
         .map(|(_, event)| event)
         .find(|x| x.as_monarch().is_some_and(|x| x.name == name))
+        .unwrap()
+}
+
+/// The advisor with an id, which is in the history of some province.
+pub fn advisor(save: &Eu4Save, id: u32) -> &Advisor {
+    save.game
+        .provinces
+        .values()
+        .flat_map(|x| x.history.advisors.iter())
+        .find(|x| x.id.id == id)
         .unwrap()
 }

@@ -1,7 +1,7 @@
 use crate::utils;
 use eu4save::{
-    file::{Eu4FileEntryName, Eu4FsFileKind},
-    models::{CountryEvent, Meta, Regency, Rival},
+    file::{Eu4FileEntryName, Eu4FsFileKind, Eu4Modeller},
+    models::{CountryEvent, CountryGovernment, Meta, Modifier, Regency, Revolution, Rival},
     query::{
         BuildingConstruction, BuildingEvent, NationEvent, NationEventKind, NationEvents,
         PlayerHistory, Query,
@@ -439,6 +439,13 @@ fn test_paperman_text() -> Result<(), Box<dyn Error>> {
     let save = file.parse_save(&HashMap::<u16, &str>::new()).unwrap();
     assert_eq!(file.encoding(), Encoding::Text);
     assert_eq!(save.meta.player, "GER");
+
+    // Uncompressed saves have their own copy of the gamestate fields
+    let game = &save.game;
+    let celestial = game.celestial_empire.as_ref().unwrap();
+    assert_eq!(celestial.imperial_influence, 98.42);
+    assert_eq!(game.great_projects["hagia_sophia"].development_tier, 1);
+    assert_eq!(game.revolution.as_ref().unwrap().target, None);
     Ok(())
 }
 
@@ -480,4 +487,233 @@ fn test_eu4_japanese_text() -> Result<(), Box<dyn Error>> {
         .unwrap();
     assert_eq!(regiment.name, "Choniadesの1st 傭兵歩兵");
     Ok(())
+}
+
+#[test]
+fn test_eu4_modifier_sources() -> Result<(), Box<dyn Error>> {
+    let data = utils::request_file("mp_shift.eu4");
+    let file = Eu4File::from_file(data)?;
+    let save = file.parse_save(&HashMap::<u16, &str>::new())?;
+    let game = &save.game;
+    let country = |tag: &str| {
+        &game
+            .countries
+            .iter()
+            .find(|(x, _)| x.as_str() == tag)
+            .unwrap()
+            .1
+    };
+    let province = |id: i32| game.provinces.get(&ProvinceId::from(id)).unwrap();
+
+    let tre = country("TRE");
+    let hired: Vec<_> = tre.advisors.iter().map(|x| x.id).collect();
+    assert_eq!(hired, vec![80938, 83840, 79680]);
+    let inquisitor = utils::advisor(&save, 80938);
+    assert_eq!(
+        (inquisitor.kind.as_str(), inquisitor.skill),
+        ("inquisitor", 3)
+    );
+    assert_eq!(inquisitor.hire_date, Some(Eu4Date::from_ymd(1655, 2, 22)));
+
+    // Advisors from the history files are outside of a dated entry
+    let artist = utils::advisor(&save, 876);
+    assert_eq!((artist.name.as_str(), artist.skill), ("Jan van Eyck", 3));
+    assert_eq!(
+        (artist.hire_date, artist.cost_multiplier),
+        (None, Some(0.5))
+    );
+
+    let expiry = |name: &str| {
+        tre.modifiers
+            .iter()
+            .find(|x| x.modifier == name)
+            .and_then(|x| x.date)
+    };
+    assert_eq!(
+        expiry("tre_komnenian_restoration3"),
+        Some(Eu4Date::from_ymd(-1, 1, 1))
+    );
+    assert_eq!(
+        expiry("talented_architect"),
+        Some(Eu4Date::from_ymd(1671, 10, 29))
+    );
+    assert_eq!(
+        tre.active_age_abilities,
+        vec!["ab_adm_efficiency", "ab_yearly_absolutism"]
+    );
+    assert_eq!(tre.active_disasters, vec!["court_and_country"]);
+    assert_eq!(tre.naval_doctrine.as_deref(), Some("naval_tactica"));
+    assert_eq!(tre.patriarch_authority, 0.3);
+    // The third icon (Pancreator), and the goods wine and glass
+    assert_eq!(tre.current_icon, Some(2));
+    assert_eq!(country("ITA").traded_bonus, vec![2, 27]);
+    assert_eq!(
+        tre.hidden_flags[0],
+        (String::from("has_won_war"), Eu4Date::from_ymd(1660, 11, 27))
+    );
+    let mechanics = &tre.government.as_ref().unwrap().mechanics;
+    assert_eq!(mechanics.len(), 1);
+    assert_eq!(
+        mechanics[0].mechanic_type,
+        "hessian_militarization_mechanic"
+    );
+    assert_eq!(mechanics[0].powers[0].0, "hessian_militarization");
+    assert_eq!(mechanics[0].powers[0].1.power, 0.726);
+
+    // Sources of the other religions, governments and estates
+    let fervor = country("HUN").fervor.as_ref().unwrap();
+    assert_eq!(
+        (fervor.value, &fervor.actives[..]),
+        (1.819, &["fervor_trade".to_string()][..])
+    );
+    assert_eq!(
+        country("MGE").secondary_religion.as_deref(),
+        Some("vajrayana")
+    );
+    assert_eq!(
+        country("AZT").active_religious_reform,
+        vec![(String::from("nahuatl_reforms"), vec![1, 1, 1, 1, 0])]
+    );
+    let harmonized: Vec<_> = country("MNG")
+        .harmonized_religions
+        .iter()
+        .map(|&x| game.religions[usize::from(x)].0.as_str())
+        .collect();
+    assert_eq!(harmonized, vec!["mahayana", "vajrayana", "buddhism"]);
+    let ancestor = &country("KIO").ancestors[0];
+    assert_eq!(ancestor.name, "Kowahtough Lakmiut");
+    assert_eq!(
+        ancestor.personality.as_deref(),
+        Some("ancestor_well_connected_personality")
+    );
+    let factions: Vec<_> = country("RAG")
+        .factions
+        .iter()
+        .map(|x| (x.kind.as_str(), x.influence))
+        .collect();
+    assert_eq!(
+        factions,
+        vec![
+            ("mr_aristocrats", 26.146),
+            ("mr_traders", 34.404),
+            ("mr_guilds", 39.45)
+        ]
+    );
+    assert_eq!(
+        country("QAS").religious_school.as_deref(),
+        Some("hanafi_school")
+    );
+    assert_eq!(country("MAJ").personal_deity.as_deref(), Some("ganga"));
+    assert_eq!(country("KBO").fetishist_cult.as_deref(), Some("roog_cult"));
+    assert_eq!(country("MNG").harmonized_religion_groups, vec![5]);
+    assert_eq!(country("AYU").karma, 2.532);
+    assert_eq!(country("GRA").piety, 0.95);
+    assert_eq!(country("KOR").harmony, 97.5);
+    assert_eq!(country("ZAP").doom, 12.468);
+    assert_eq!(country("CSU").authority, 86.51);
+    assert_eq!(country("IRE").native_policy, Some(2));
+    let swe = country("SWE");
+    assert_eq!(swe.num_expanded_administration, 8);
+    assert_eq!(swe.queen.as_ref().unwrap().id, 19850);
+    let estates = &country("NOR").estates;
+    let church = estates.iter().find(|x| x._type == "estate_church").unwrap();
+    assert_eq!(church.loyalty_modifiers[0].value, -5.0);
+    assert!(tre
+        .variables
+        .contains(&(String::from("consort_admVar"), 5.0)));
+
+    let por = country("POR").parliament.as_ref().unwrap();
+    let issue = por.active_parliament_issue.as_ref().unwrap();
+    assert_eq!(issue.which, "grant_consessions_to_the_burghers");
+    let nor = country("NOR").parliament.as_ref().unwrap();
+    assert_eq!(
+        nor.enacted_parliament_issue.as_deref(),
+        Some("administrative_reform")
+    );
+    let seat = province(2412).seat_in_parliament.as_ref().unwrap();
+    assert_eq!(
+        (seat.back, seat.bribe.as_deref()),
+        (true, Some("gain_corruption"))
+    );
+
+    assert_eq!(province(2986).nationalism, 10);
+
+    // Rome is owned by the Papal State, so its other modifiers aren't in effect
+    let rome = province(118);
+    assert!(rome
+        .triggered_modifiers
+        .contains(&String::from("catholic_rome")));
+    assert_eq!(rome.applied_triggered_modifiers, vec!["religious_center"]);
+
+    let jerusalem = province(379);
+    assert_eq!(jerusalem.great_projects, vec!["holy_city_jerusalem"]);
+    assert_eq!(
+        jerusalem.triggered_modifiers,
+        vec!["jerusalem_held", "promised_land_modifier"]
+    );
+    let monument = &game.great_projects["holy_city_jerusalem"];
+    assert_eq!(monument.province, Some(ProvinceId::from(379)));
+    assert_eq!(monument.development_tier, 1);
+
+    let states = game.map_area_data["aragon_area"].state.as_ref().unwrap();
+    let state = |tag: &str| states.country_states.iter().find(|x| x.country == tag);
+    let ara = state("ARA").unwrap();
+    assert_eq!(ara.holy_order.as_deref(), Some("benedictines"));
+    let edict = state("CAS").unwrap().active_edict.as_ref().unwrap();
+    assert_eq!(edict.which, "edict_protect_trade");
+    assert_eq!(edict.date, Eu4Date::from_ymd(1555, 10, 1));
+
+    let livonia = game.map_area_data["livonia_area"].state.as_ref().unwrap();
+    assert_eq!(livonia.country_states[0].country, "RUS");
+    assert!(livonia.country_states[0].has_state_patriarch);
+
+    let papacy = game.religion_instance_data["catholic"].papacy.as_ref();
+    let papacy = papacy.unwrap();
+    assert_eq!(papacy.golden_bull.as_deref(), Some("praeclara_carissimi"));
+    assert_eq!(papacy.crusade_target, None);
+    assert_eq!(game.revolution.as_ref().unwrap().target, None);
+
+    let sikhism = &game.religion_instance_data["sikhism"];
+    assert_eq!(sikhism.current_guru.as_deref(), Some("guru_tegh_bahadur"));
+
+    let celestial = game.celestial_empire.as_ref().unwrap();
+    assert_eq!(celestial.emperor, Some("MNG".parse()?));
+    assert_eq!(celestial.imperial_influence, 55.98);
+    assert_eq!(celestial.decree.decree_name, None);
+    Ok(())
+}
+
+fn deserialize_text<T: serde::de::DeserializeOwned>(data: &str) -> T {
+    Eu4Modeller::from_reader(data.as_bytes(), HashMap::<u16, &str>::new())
+        .with_encoding(Encoding::Text)
+        .deserialize()
+        .unwrap()
+}
+
+#[test]
+fn test_eu4_modifier_without_date() {
+    let modifier: Modifier = deserialize_text("modifier=\"SYR_rp_modifier\"");
+    assert_eq!(modifier.modifier, "SYR_rp_modifier");
+    assert_eq!(modifier.date, None);
+}
+
+#[test]
+fn test_eu4_government_mechanic_skips_scalars() {
+    let government: CountryGovernment = deserialize_text(
+        "government=monarchy mechanic_type={ mechanic_type=a_mechanic enabled=yes count=1 some_power={ power=1.5 frozen=yes } }",
+    );
+    let mechanic = &government.mechanics[0];
+    assert_eq!(mechanic.mechanic_type, "a_mechanic");
+    let [(name, power)] = mechanic.powers.as_slice() else {
+        panic!("expected a power: {:?}", mechanic.powers);
+    };
+    assert_eq!(name, "some_power");
+    assert_eq!((power.power, power.frozen), (1.5, true));
+}
+
+#[test]
+fn test_eu4_revolution_target() {
+    let revolution: Revolution =
+        deserialize_text("has_first_revolution_started=yes\nrevolution_target=USA");
+    assert_eq!(revolution.target, Some("USA".parse().unwrap()));
 }

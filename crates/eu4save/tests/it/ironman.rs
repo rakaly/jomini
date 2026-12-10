@@ -461,6 +461,12 @@ ironman_test!(
         assert_eq!(lei_events, &leinster_history());
         let histories = query.player_histories(&nation_events);
         assert_eq!(&histories, &trycone_expected_histories());
+        let syria = query.save().game.map_area_data["syria_area"].state.as_ref();
+        assert!(syria
+            .unwrap()
+            .country_states
+            .iter()
+            .any(|x| x.has_state_pasha));
         let tag_resolver = query.tag_resolver(&nation_events);
         assert_eq!(
             tag_resolver
@@ -1098,7 +1104,87 @@ ironman_test!(
         };
         assert_eq!(consort.regency.as_ref().unwrap().extend, Some(10));
 
+        // Modifier sources resolve through binary tokens
         let player = query.country(&"RUS".parse().unwrap()).unwrap();
+        assert_eq!(player.advisors[0].id, 60790);
+        let philosopher = utils::advisor(save, 60790);
+        assert_eq!(
+            (philosopher.kind.as_str(), philosopher.skill),
+            ("philosopher", 3)
+        );
+        assert!(philosopher.female);
+        assert_eq!(philosopher.hire_date, Some(Eu4Date::from_ymd(1597, 1, 30)));
+        assert_eq!(player.traded_bonus, vec![6]);
+        let vodka = player
+            .modifiers
+            .iter()
+            .find(|x| x.modifier == "rus_vodka_sales");
+        assert_eq!(vodka.unwrap().date, Some(Eu4Date::from_ymd(1614, 8, 23)));
+        assert_eq!(
+            player.active_age_abilities,
+            vec![
+                "ab_warscore_vs_religion",
+                "ab_institution_spread_from_true_faith",
+                "ab_siege_blockades",
+                "ab_prestige_per_development_from_conversion"
+            ]
+        );
+        assert_eq!(player.naval_doctrine.as_deref(), Some("merchant_navy"));
+
+        let turkey = query.country(&"TUR".parse().unwrap()).unwrap();
+        let mechanics: Vec<_> = turkey
+            .government
+            .iter()
+            .flat_map(|x| x.mechanics.iter())
+            .map(|x| {
+                let powers = x.powers.iter().map(|(name, x)| (name.as_str(), x.power));
+                (x.mechanic_type.as_str(), powers.collect::<Vec<_>>())
+            })
+            .collect();
+        assert_eq!(
+            mechanics,
+            vec![
+                (
+                    "ottoman_decadence_mechanic",
+                    vec![("ottoman_decadence", 0.174)]
+                ),
+                ("devshirme_mechanic", vec![])
+            ]
+        );
+
+        let moscow = save.game.provinces.get(&ProvinceId::from(295)).unwrap();
+        assert_eq!(moscow.great_projects, vec!["kremlin", "st_basil_cathedral"]);
+        assert_eq!(
+            save.game.great_projects["st_basil_cathedral"].development_tier,
+            3
+        );
+
+        let novgorod = save.game.map_area_data["novgorod_area"]
+            .state
+            .as_ref()
+            .unwrap();
+        let edict = novgorod.country_states[0].active_edict.as_ref().unwrap();
+        assert_eq!(edict.which, "edict_advancement_effort");
+        assert_eq!(edict.date, Eu4Date::from_ymd(1600, 1, 1));
+
+        let luebeck = save.game.provinces.get(&ProvinceId::from(45)).unwrap();
+        assert!(luebeck.center_of_religion);
+
+        let celestial = save.game.celestial_empire.as_ref().unwrap();
+        assert_eq!(
+            celestial.passed_reforms,
+            vec![
+                "reform_the_military_branch_decision",
+                "tributary_embassies_decision"
+            ]
+        );
+        let decree = &celestial.decree;
+        assert_eq!(
+            decree.decree_name.as_deref(),
+            Some("proclaim_dynastic_name_decree")
+        );
+        assert_eq!(decree.decree_date, Some(Eu4Date::from_ymd(1594, 2, 26)));
+
         let m = query.country_mana_breakdown(player);
 
         #[rustfmt::skip]
@@ -1166,6 +1252,22 @@ ironman_test!(
     },
     |query: Query, melted_data: &[u8]| {
         assert_eq!(query.save().game.random_world, Some(381160688));
+
+        // The game writes this boolean as a token
+        assert!(
+            query
+                .country(&"SAV".parse().unwrap())
+                .unwrap()
+                .excommunicated
+        );
+        let aztec = query.country(&"AZT".parse().unwrap()).unwrap();
+        let ideas = &aztec.custom_national_ideas;
+        assert_eq!(ideas.len(), 10);
+        assert_eq!((ideas[0].level, ideas[0].index), (2, 123));
+
+        let religions = &query.save().game.religion_instance_data;
+        let papacy = religions["catholic"].papacy.as_ref().unwrap();
+        assert_eq!(papacy.crusade_target, Some("TUR".parse().unwrap()));
 
         // The meta entry ends in a scalar, so the gamestate must start on a new line
         let boundary =
