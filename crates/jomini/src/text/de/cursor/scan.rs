@@ -660,14 +660,13 @@ pub(crate) fn skip_block(window: &[u8], state: &mut Skip) -> Result<usize, usize
             SkipMode::None => 'none: loop {
                 // Process 8 bytes at a time while they contain no quote or
                 // comment, which halved the time spent skipping in EU4 saves.
-                // Most words have no brace either, which one test finds.
                 while let Some(chunk) = window.get(i..).and_then(<[u8]>::first_chunk::<8>)
                     && window.len() - i > 8
                 {
                     let data = u64::from_le_bytes(*chunk);
 
-                    // Most words have none of the bytes, which fewer
-                    // instructions find than where they are. The sum is for
+                    // Most words have no brace either, which fewer
+                    // instructions find than where the bytes are. The sum is for
                     // `{`, `}`, and above, and the difference is for a quote
                     // or `#`. A carry or a borrow only adds to the words that
                     // are looked at.
@@ -943,6 +942,31 @@ mod tests {
 
         let data = b" a=\"}\"\"}\" } x";
         assert_eq!(skip_block(data, &mut Skip::new()), Ok(11));
+    }
+
+    /// The word test finds a brace and a `#` at any place in a word, also
+    /// next to bytes that carry or borrow into it.
+    #[test]
+    fn test_skip_block_word_carry() {
+        for filler in [0, 1, b'!', b'z', b'~', 0x80, 0xfa, 0xfb, 0xff] {
+            for at in 0..16 {
+                let mut data = [filler; 40];
+                data[at] = b'}';
+                let mut state = Skip::new();
+                assert_eq!(skip_block(&data, &mut state), Ok(at + 1));
+
+                data[at] = b'{';
+                let mut state = Skip::new();
+                assert_eq!(skip_block(&data, &mut state), Err(40));
+                assert_eq!(state.depth, 2, "{filler:#x} at {at}");
+
+                data[at] = b'#';
+                data[at + 1] = b'}';
+                let mut state = Skip::new();
+                assert_eq!(skip_block(&data, &mut state), Err(40));
+                assert_eq!(state.mode, SkipMode::Comment, "{filler:#x} at {at}");
+            }
+        }
     }
 
     #[test]

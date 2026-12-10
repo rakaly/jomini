@@ -126,6 +126,9 @@ impl<'de> Source<'de> for SliceSource<'de> {
     }
 }
 
+/// The capacity of a reader's buffer, unless the caller gives the buffer.
+pub(super) const BUFFER_LEN: usize = 128 * 1024;
+
 /// The source of a [`TextDeserializer`](super::TextDeserializer) that reads from a
 /// reader into a fixed size buffer.
 ///
@@ -156,9 +159,9 @@ pub struct ReaderSource<R> {
 }
 
 impl<R: Read> ReaderSource<R> {
-    /// Read from `reader` with a 128 KiB buffer.
+    /// Read from `reader` with a buffer of `BUFFER_LEN` bytes.
     pub(crate) fn new(reader: R) -> Self {
-        Self::with_buf(reader, vec![0; 128 * 1024])
+        Self::with_buf(reader, vec![0; BUFFER_LEN])
     }
 
     /// Read from `reader` into `buf`, whose length is the capacity.
