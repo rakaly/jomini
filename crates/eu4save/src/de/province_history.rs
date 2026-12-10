@@ -1,4 +1,4 @@
-use crate::models::{ProvinceEvent, ProvinceEventValue};
+use crate::models::{Advisor, ProvinceEvent, ProvinceEventValue};
 use crate::{models::ProvinceHistory, Eu4Date};
 use serde::{de, Deserialize, Deserializer};
 use std::collections::HashMap;
@@ -43,6 +43,7 @@ impl<'de> Deserialize<'de> for ProvinceHistory {
                 let mut hre = false;
                 let mut is_city = false;
                 let mut events = Vec::new();
+                let mut advisors = Vec::new();
                 let mut other = HashMap::new();
                 let hint = map.size_hint().unwrap_or_default();
                 let estimate = (hint * 3 / 4) + 8;
@@ -58,9 +59,11 @@ impl<'de> Deserialize<'de> for ProvinceHistory {
                             date,
                             estimate,
                             events: &mut events,
+                            advisors: &mut advisors,
                         })?,
                         Phf::Hre => hre = map.next_value::<HistoryBool>()?.0,
                         Phf::IsCity => is_city = map.next_value()?,
+                        Phf::Advisor => advisors.push(map.next_value()?),
                         Phf::Other(key) => {
                             if let x @ ProvinceEventValue::Bool(_) = map.next_value()? {
                                 other.insert(key.to_string(), x);
@@ -73,7 +76,9 @@ impl<'de> Deserialize<'de> for ProvinceHistory {
                 }
 
                 events.shrink_to_fit();
+                advisors.shrink_to_fit();
                 Ok(ProvinceHistory {
+                    advisors,
                     owner,
                     base_tax,
                     base_production,
@@ -93,6 +98,7 @@ impl<'de> Deserialize<'de> for ProvinceHistory {
 
 enum Phf {
     AddCore,
+    Advisor,
     BaseManpower,
     BaseProduction,
     BaseTax,
@@ -136,6 +142,7 @@ impl<'de> de::Deserialize<'de> for Phf {
                     "culture" => Ok(Phf::Culture),
                     "capital" => Ok(Phf::Capital),
                     "add_core" => Ok(Phf::AddCore),
+                    "advisor" => Ok(Phf::Advisor),
                     "hre" => Ok(Phf::Hre),
                     "is_city" => Ok(Phf::IsCity),
                     x => {
@@ -225,6 +232,7 @@ struct ExtendVec<'a> {
     date: Eu4Date,
     estimate: usize,
     events: &'a mut Vec<(Eu4Date, ProvinceEvent)>,
+    advisors: &'a mut Vec<Advisor>,
 }
 
 impl<'de> de::DeserializeSeed<'de> for ExtendVec<'_> {
@@ -238,6 +246,7 @@ impl<'de> de::DeserializeSeed<'de> for ExtendVec<'_> {
             date: Eu4Date,
             estimate: usize,
             events: &'a mut Vec<(Eu4Date, ProvinceEvent)>,
+            advisors: &'a mut Vec<Advisor>,
         }
 
         impl<'de> de::Visitor<'de> for ExtendVecVisitor<'_> {
@@ -274,6 +283,10 @@ impl<'de> de::DeserializeSeed<'de> for ExtendVec<'_> {
                         Pef::Religion => ProvinceEvent::Religion(map.next_value()?),
                         Pef::Hre => ProvinceEvent::Hre(map.next_value::<HistoryBool>()?.0),
                         Pef::IsCity => ProvinceEvent::IsCity(map.next_value()?),
+                        Pef::Advisor => {
+                            self.advisors.push(map.next_value()?);
+                            continue;
+                        }
                         Pef::TradeCompany => {
                             ProvinceEvent::TradeCompany(map.next_value::<HistoryBool>()?.0)
                         }
@@ -308,6 +321,7 @@ impl<'de> de::DeserializeSeed<'de> for ExtendVec<'_> {
             date: self.date,
             estimate: self.estimate,
             events: self.events,
+            advisors: self.advisors,
         })
     }
 }

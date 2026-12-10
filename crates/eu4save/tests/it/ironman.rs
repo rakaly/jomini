@@ -1098,7 +1098,17 @@ ironman_test!(
         };
         assert_eq!(consort.regency.as_ref().unwrap().extend, Some(10));
 
+        // Modifier sources resolve through binary tokens
         let player = query.country(&"RUS".parse().unwrap()).unwrap();
+        assert_eq!(player.advisors[0].id, 60790);
+        let philosopher = utils::advisor(save, 60790);
+        assert_eq!(
+            (philosopher.kind.as_str(), philosopher.skill),
+            ("philosopher", 3)
+        );
+        assert!(philosopher.female);
+        assert_eq!(philosopher.hire_date, Some(Eu4Date::from_ymd(1597, 1, 30)));
+
         let m = query.country_mana_breakdown(player);
 
         #[rustfmt::skip]

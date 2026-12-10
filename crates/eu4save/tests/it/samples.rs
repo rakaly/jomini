@@ -481,3 +481,38 @@ fn test_eu4_japanese_text() -> Result<(), Box<dyn Error>> {
     assert_eq!(regiment.name, "Choniadesの1st 傭兵歩兵");
     Ok(())
 }
+
+#[test]
+fn test_eu4_modifier_sources() -> Result<(), Box<dyn Error>> {
+    let data = utils::request_file("mp_shift.eu4");
+    let file = Eu4File::from_file(data)?;
+    let save = file.parse_save(&HashMap::<u16, &str>::new())?;
+    let game = &save.game;
+    let country = |tag: &str| {
+        &game
+            .countries
+            .iter()
+            .find(|(x, _)| x.as_str() == tag)
+            .unwrap()
+            .1
+    };
+
+    let tre = country("TRE");
+    let hired: Vec<_> = tre.advisors.iter().map(|x| x.id).collect();
+    assert_eq!(hired, vec![80938, 83840, 79680]);
+    let inquisitor = utils::advisor(&save, 80938);
+    assert_eq!(
+        (inquisitor.kind.as_str(), inquisitor.skill),
+        ("inquisitor", 3)
+    );
+    assert_eq!(inquisitor.hire_date, Some(Eu4Date::from_ymd(1655, 2, 22)));
+
+    // Advisors from the history files are outside of a dated entry
+    let artist = utils::advisor(&save, 876);
+    assert_eq!((artist.name.as_str(), artist.skill), ("Jan van Eyck", 3));
+    assert_eq!(
+        (artist.hire_date, artist.cost_multiplier),
+        (None, Some(0.5))
+    );
+    Ok(())
+}

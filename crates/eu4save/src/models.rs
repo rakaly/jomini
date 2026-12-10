@@ -470,6 +470,9 @@ pub struct Modifier {
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 pub struct ProvinceHistory {
+    /// Every advisor that has appeared in the province. Many were never hired:
+    /// the ones a country employs are in [`Country::advisors`].
+    pub advisors: Vec<Advisor>,
     pub owner: Option<CountryTag>,
     pub base_tax: Option<f32>,
     pub base_production: Option<f32>,
@@ -494,6 +497,22 @@ pub enum ProvinceEvent {
     Religion(String),
     TradeCompany(bool),
     KV((String, ProvinceEventValue)),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct Advisor {
+    pub id: ObjId,
+    pub name: String,
+    #[serde(alias = "type")]
+    pub kind: String,
+    pub skill: u8,
+    #[serde(default)]
+    pub hire_date: Option<Eu4Date>,
+    #[serde(default, deserialize_with = "deserialize_token_bool")]
+    pub female: bool,
+    #[serde(default)]
+    pub cost_multiplier: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -714,6 +733,10 @@ pub struct Country {
     pub diplomats: EnvoyGroup,
     #[jomini(default)]
     pub missionaries: EnvoyGroup,
+    /// Hired advisors. The record of each is in the
+    /// [`ProvinceHistory::advisors`] of some province.
+    #[jomini(duplicated, alias = "advisor")]
+    pub advisors: Vec<ObjId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
