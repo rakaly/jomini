@@ -95,6 +95,10 @@ impl<'de> Deserialize<'de> for Eu4Save {
             pub religions: Vec<(String, ReligionGameState)>,
             pub religion_instance_data: HashMap<String, ReligionInstanceDatum>,
             pub empire: Option<HRE>,
+            pub celestial_empire: Option<CelestialEmpire>,
+            pub revolution: Option<Revolution>,
+            #[jomini(default)]
+            pub great_projects: HashMap<String, GreatProject>,
             #[jomini(default, deserialize_with = "deserialize_vec_pair")]
             pub countries: Vec<(CountryTag, Country)>,
             pub provinces: HashMap<ProvinceId, Province>,
@@ -152,6 +156,9 @@ impl<'de> Deserialize<'de> for Eu4Save {
                 religions: result.religions,
                 religion_instance_data: result.religion_instance_data,
                 empire: result.empire,
+                celestial_empire: result.celestial_empire,
+                revolution: result.revolution,
+                great_projects: result.great_projects,
                 countries: result.countries,
                 provinces: result.provinces,
                 income_statistics: result.income_statistics,
@@ -201,6 +208,10 @@ pub struct GameState {
     pub religions: Vec<(String, ReligionGameState)>,
     pub religion_instance_data: HashMap<String, ReligionInstanceDatum>,
     pub empire: Option<HRE>,
+    pub celestial_empire: Option<CelestialEmpire>,
+    pub revolution: Option<Revolution>,
+    #[jomini(default)]
+    pub great_projects: HashMap<String, GreatProject>,
     #[jomini(
         default,
         deserialize_with = "deserialize_vec_pair_with_capacity::<_, _, _, 1400>"
@@ -307,6 +318,23 @@ pub struct CountryState {
     #[jomini(default)]
     pub prosperity: f32,
     pub country: CountryTag,
+    pub active_edict: Option<StateEdict>,
+    pub holy_order: Option<String>,
+    #[jomini(
+        default,
+        alias = "has_state_patriach",
+        deserialize_with = "deserialize_token_bool"
+    )]
+    pub has_state_patriarch: bool,
+    #[jomini(default, deserialize_with = "deserialize_token_bool")]
+    pub has_state_pasha: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct StateEdict {
+    pub which: String,
+    pub date: Eu4Date,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -332,12 +360,26 @@ pub struct ReligionInstanceDatum {
     pub defender_date: Option<Eu4Date>,
     #[serde(default)]
     pub papacy: Option<Papacy>,
+    /// The living guru of the Sikhs
+    #[serde(default)]
+    pub current_guru: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 pub struct Papacy {
     pub controller: CountryTag,
+    #[serde(default, deserialize_with = "none_tag_is_none")]
+    pub crusade_target: Option<CountryTag>,
+    #[serde(default)]
+    pub golden_bull: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct Revolution {
+    #[serde(default, alias = "revolution_target")]
+    pub target: Option<CountryTag>,
 }
 
 #[derive(Debug, Clone, JominiDeserialize)]
@@ -348,6 +390,39 @@ pub struct HRE {
     pub passed_reforms: Vec<String>,
     #[jomini(default)]
     pub electors: Vec<CountryTag>,
+}
+
+#[derive(Debug, Clone, JominiDeserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct CelestialEmpire {
+    pub emperor: Option<CountryTag>,
+    /// The mandate
+    #[jomini(default)]
+    pub imperial_influence: f32,
+    #[jomini(duplicated, alias = "passed_reform")]
+    pub passed_reforms: Vec<String>,
+    #[jomini(default)]
+    pub decree: CelestialDecree,
+}
+
+/// The decree in effect. Both fields are absent when there is none.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct CelestialDecree {
+    #[serde(default)]
+    pub decree_name: Option<String>,
+    #[serde(default)]
+    pub decree_date: Option<Eu4Date>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct GreatProject {
+    /// Absent for canals that do not exist yet
+    #[serde(default)]
+    pub province: Option<ProvinceId>,
+    #[serde(default)]
+    pub development_tier: u8,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -458,6 +533,31 @@ pub struct Province {
     pub num_centralize_state: i32,
     #[jomini(default)]
     pub expand_infrastructure: i32,
+    /// Monuments in the province. Their tiers are in [`GameState::great_projects`].
+    #[jomini(default)]
+    pub great_projects: Vec<String>,
+    /// Triggered modifiers that the province can have, in effect or not
+    #[jomini(duplicated, alias = "triggered_modifier")]
+    pub triggered_modifiers: Vec<String>,
+    /// Triggered modifiers in effect when the game saved
+    #[jomini(duplicated, alias = "applied_triggered_modifier")]
+    pub applied_triggered_modifiers: Vec<String>,
+    pub seat_in_parliament: Option<SeatInParliament>,
+    #[jomini(default, deserialize_with = "deserialize_token_bool")]
+    pub center_of_religion: bool,
+    /// Remaining years of separatism. There is none at zero or below.
+    #[jomini(default)]
+    pub nationalism: i32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct SeatInParliament {
+    /// The seat backs the issue under debate
+    #[serde(default, deserialize_with = "deserialize_token_bool")]
+    pub back: bool,
+    #[serde(default)]
+    pub bribe: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

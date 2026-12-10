@@ -1,7 +1,7 @@
 use crate::utils;
 use eu4save::{
     file::{Eu4FileEntryName, Eu4FsFileKind, Eu4Modeller},
-    models::{CountryEvent, CountryGovernment, Meta, Modifier, Regency, Rival},
+    models::{CountryEvent, CountryGovernment, Meta, Modifier, Regency, Revolution, Rival},
     query::{
         BuildingConstruction, BuildingEvent, NationEvent, NationEventKind, NationEvents,
         PlayerHistory, Query,
@@ -439,6 +439,13 @@ fn test_paperman_text() -> Result<(), Box<dyn Error>> {
     let save = file.parse_save(&HashMap::<u16, &str>::new()).unwrap();
     assert_eq!(file.encoding(), Encoding::Text);
     assert_eq!(save.meta.player, "GER");
+
+    // Uncompressed saves have their own copy of the gamestate fields
+    let game = &save.game;
+    let celestial = game.celestial_empire.as_ref().unwrap();
+    assert_eq!(celestial.imperial_influence, 98.42);
+    assert_eq!(game.great_projects["hagia_sophia"].development_tier, 1);
+    assert_eq!(game.revolution.as_ref().unwrap().target, None);
     Ok(())
 }
 
@@ -496,6 +503,7 @@ fn test_eu4_modifier_sources() -> Result<(), Box<dyn Error>> {
             .unwrap()
             .1
     };
+    let province = |id: i32| game.provinces.get(&ProvinceId::from(id)).unwrap();
 
     let tre = country("TRE");
     let hired: Vec<_> = tre.advisors.iter().map(|x| x.id).collect();
@@ -622,6 +630,56 @@ fn test_eu4_modifier_sources() -> Result<(), Box<dyn Error>> {
         nor.enacted_parliament_issue.as_deref(),
         Some("administrative_reform")
     );
+    let seat = province(2412).seat_in_parliament.as_ref().unwrap();
+    assert_eq!(
+        (seat.back, seat.bribe.as_deref()),
+        (true, Some("gain_corruption"))
+    );
+
+    assert_eq!(province(2986).nationalism, 10);
+
+    // Rome is owned by the Papal State, so its other modifiers aren't in effect
+    let rome = province(118);
+    assert!(rome
+        .triggered_modifiers
+        .contains(&String::from("catholic_rome")));
+    assert_eq!(rome.applied_triggered_modifiers, vec!["religious_center"]);
+
+    let jerusalem = province(379);
+    assert_eq!(jerusalem.great_projects, vec!["holy_city_jerusalem"]);
+    assert_eq!(
+        jerusalem.triggered_modifiers,
+        vec!["jerusalem_held", "promised_land_modifier"]
+    );
+    let monument = &game.great_projects["holy_city_jerusalem"];
+    assert_eq!(monument.province, Some(ProvinceId::from(379)));
+    assert_eq!(monument.development_tier, 1);
+
+    let states = game.map_area_data["aragon_area"].state.as_ref().unwrap();
+    let state = |tag: &str| states.country_states.iter().find(|x| x.country == tag);
+    let ara = state("ARA").unwrap();
+    assert_eq!(ara.holy_order.as_deref(), Some("benedictines"));
+    let edict = state("CAS").unwrap().active_edict.as_ref().unwrap();
+    assert_eq!(edict.which, "edict_protect_trade");
+    assert_eq!(edict.date, Eu4Date::from_ymd(1555, 10, 1));
+
+    let livonia = game.map_area_data["livonia_area"].state.as_ref().unwrap();
+    assert_eq!(livonia.country_states[0].country, "RUS");
+    assert!(livonia.country_states[0].has_state_patriarch);
+
+    let papacy = game.religion_instance_data["catholic"].papacy.as_ref();
+    let papacy = papacy.unwrap();
+    assert_eq!(papacy.golden_bull.as_deref(), Some("praeclara_carissimi"));
+    assert_eq!(papacy.crusade_target, None);
+    assert_eq!(game.revolution.as_ref().unwrap().target, None);
+
+    let sikhism = &game.religion_instance_data["sikhism"];
+    assert_eq!(sikhism.current_guru.as_deref(), Some("guru_tegh_bahadur"));
+
+    let celestial = game.celestial_empire.as_ref().unwrap();
+    assert_eq!(celestial.emperor, Some("MNG".parse()?));
+    assert_eq!(celestial.imperial_influence, 55.98);
+    assert_eq!(celestial.decree.decree_name, None);
     Ok(())
 }
 
@@ -651,4 +709,11 @@ fn test_eu4_government_mechanic_skips_scalars() {
     };
     assert_eq!(name, "some_power");
     assert_eq!((power.power, power.frozen), (1.5, true));
+}
+
+#[test]
+fn test_eu4_revolution_target() {
+    let revolution: Revolution =
+        deserialize_text("has_first_revolution_started=yes\nrevolution_target=USA");
+    assert_eq!(revolution.target, Some("USA".parse().unwrap()));
 }
