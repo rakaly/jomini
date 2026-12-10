@@ -16,18 +16,49 @@ impl Eu4Flavor {
     }
 }
 
-impl Encoding for Eu4Flavor {
-    fn decode<'a>(&self, data: &'a [u8]) -> std::borrow::Cow<'a, str> {
-        // Nearly all strings are plain ascii, so one branch-free pass finds
-        // the bytes that need more work: non-ascii or an EU4dll escape. The
-        // loop is written so that it vectorizes.
-        let mut plain = true;
-        for &b in data {
-            plain &= b.is_ascii() & !is_eu4dll_escape(b);
-        }
+/// Returns true when every byte is ascii and none is below a space, as are the
+/// control bytes that start an EU4dll escape.
+///
+/// Most strings are short, and wasm has no SIMD by default, so bytes are looked
+/// at eight at a time instead of relying on a loop that vectorizes.
+#[inline(always)]
+fn is_plain(data: &[u8]) -> bool {
+    /// Nonzero when a byte is below a space or not ascii.
+    #[inline(always)]
+    fn not_plain(x: u64) -> u64 {
+        // The low 7 bits of a byte carry into its high bit when they are at
+        // least a space, and never into the next byte.
+        let low = x & 0x7f7f_7f7f_7f7f_7f7f;
+        (x | !(low + 0x6060_6060_6060_6060)) & 0x8080_8080_8080_8080
+    }
 
-        if plain {
-            let trimmed = data.trim_ascii_end();
+    if let (Some(first), Some(last)) = (data.first_chunk::<8>(), data.last_chunk::<8>()) {
+        let mut bits = not_plain(u64::from_le_bytes(*first)) | not_plain(u64::from_le_bytes(*last));
+        if data.len() > 16 {
+            for word in data.as_chunks::<8>().0 {
+                bits |= not_plain(u64::from_le_bytes(*word));
+            }
+        }
+        bits == 0
+    } else if let (Some(first), Some(last)) = (data.first_chunk::<4>(), data.last_chunk::<4>()) {
+        let first = u64::from(u32::from_le_bytes(*first));
+        let last = u64::from(u32::from_le_bytes(*last));
+        not_plain(first | last << 32) == 0
+    } else {
+        data.iter().all(|b| matches!(b, b' '..=0x7f))
+    }
+}
+
+impl Encoding for Eu4Flavor {
+    #[inline]
+    fn decode<'a>(&self, data: &'a [u8]) -> std::borrow::Cow<'a, str> {
+        // Nearly all strings are plain ascii, which need no conversion
+        if is_plain(data) {
+            // Checking the last byte first takes fewer instructions in wasm
+            let trimmed = match data.last() {
+                Some(b) if b.is_ascii_whitespace() => data.trim_ascii_end(),
+                _ => data,
+            };
             debug_assert!(std::str::from_utf8(trimmed).is_ok());
             // SAFETY: every byte is ascii, and ascii is a subset of utf-8
             let s = unsafe { std::str::from_utf8_unchecked(trimmed) };
@@ -155,6 +186,47 @@ fn cp1252_to_ucs2(cp: u8) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_decode_matches_windows1252() {
+        let flavor = Eu4Flavor::new();
+        for len in 0..=40 {
+            for fill in *b"a " {
+                let mut data = vec![fill; len];
+                assert_eq!(flavor.decode(&data), Windows1252Encoding::decode(&data));
+                for i in 0..len {
+                    for b in (0..=u8::MAX).filter(|&b| !is_eu4dll_escape(b)) {
+                        data[i] = b;
+                        let actual = flavor.decode(&data);
+                        let expected = Windows1252Encoding::decode(&data);
+                        assert_eq!(actual, expected, "{b:x} at {i} of {len}");
+                        assert_eq!(
+                            matches!(actual, std::borrow::Cow::Borrowed(_)),
+                            matches!(expected, std::borrow::Cow::Borrowed(_)),
+                        );
+                    }
+                    data[i] = fill;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_is_plain() {
+        for len in 0..=40 {
+            let mut data = vec![b'a'; len];
+            assert!(is_plain(&data));
+            for i in 0..len {
+                for b in 0..=u8::MAX {
+                    data[i] = b;
+                    let expected = (b' '..=0x7f).contains(&b);
+                    assert_eq!(is_plain(&data), expected, "{b:x} at {i} of {len}");
+                }
+                data[i] = b'a';
+            }
+        }
+    }
+
     #[test]
     fn eu4_flavor_f64_rounding() {
         // This test was taken by running an observer game (plaintext)
