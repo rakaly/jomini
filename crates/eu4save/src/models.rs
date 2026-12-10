@@ -907,6 +907,10 @@ pub struct Country {
     /// the order of the game files
     #[jomini(default)]
     pub traded_bonus: Vec<u16>,
+    /// Culture groups that the country has assimilated, as indices from 1 into
+    /// the groups in the order of the game files
+    #[jomini(default)]
+    pub assimilated_culture_groups: Vec<u16>,
 }
 
 #[derive(Debug, Clone, JominiDeserialize)]
