@@ -1308,13 +1308,15 @@ where
 
             match id {
                 LexemeId::CLOSE => {
-                    self.de.source.take::<2>()?;
+                    // SAFETY: the window holds the id that was peeked.
+                    unsafe { self.de.source.advance_unchecked(2) };
                     self.de.format.on_close();
                     return Ok(None);
                 }
                 LexemeId::OPEN => {
                     // Ghost object: consume open, skip the contained value
-                    self.de.source.take::<2>()?;
+                    // SAFETY: the window holds the id that was peeked.
+                    unsafe { self.de.source.advance_unchecked(2) };
                     self.de.format.on_open();
                     self.de.skip_value()?;
                 }
@@ -1333,8 +1335,7 @@ where
     where
         V: DeserializeSeed<'de>,
     {
-        if matches!(self.de.peek_lexeme_id()?, Some(LexemeId::EQUAL)) {
-            self.de.source.take::<2>()?;
+        if self.de.source.next_lexeme_if(LexemeId::EQUAL)? {
             self.de.format.on_equal();
         }
         seed.deserialize(BinaryValueDeserializer { de: self.de })
@@ -1366,7 +1367,8 @@ impl<'a, 'de, F> BinarySeqAccess<'a, 'de, F> {
 
         match self.de.peek_lexeme_id()? {
             Some(LexemeId::CLOSE) => {
-                self.de.source.take::<2>()?;
+                // SAFETY: the window holds the id that was peeked.
+                unsafe { self.de.source.advance_unchecked(2) };
                 self.de.format.on_close();
                 Ok(())
             }
@@ -1395,14 +1397,16 @@ where
         };
 
         if id == LexemeId::CLOSE {
-            self.de.source.take::<2>()?;
+            // SAFETY: the window holds the id that was peeked.
+            unsafe { self.de.source.advance_unchecked(2) };
             self.de.format.on_close();
             self.hit_end = true;
             return Ok(None);
         }
 
         if id == LexemeId::EQUAL {
-            self.de.source.take::<2>()?;
+            // SAFETY: the window holds the id that was peeked.
+            unsafe { self.de.source.advance_unchecked(2) };
             self.de.format.on_equal();
         }
 

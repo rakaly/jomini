@@ -603,6 +603,14 @@ impl<'a> ParserSource<'a> {
         // skipping a token is pure register arithmetic. Round-tripping the
         // source pointer through memory on every token (load `ptr`/`end`, store
         // the advanced `ptr`) dominated this loop's instruction count.
+        //
+        // The next lexeme starts where this one ends, so each id waits on the
+        // length of the lexeme before it. Adding a constant on a predicted
+        // branch, instead of a length from the data or a table, lets the
+        // processor read ahead. So the lexemes that make up most of a save have
+        // their own branch, including three byte strings, which are tags.
+        const TAG: u32 = (3 << 16) | LexemeId::QUOTED.0 as u32;
+
         let mut depth = 1usize;
         loop {
             // Raw window pointer; the borrow ends with this statement so the
@@ -618,10 +626,16 @@ impl<'a> ParserSource<'a> {
             // needs no per-token bounds checks.
             while i + 10 <= len {
                 // SAFETY: `i + 10 <= len` from the loop condition.
-                let id = LexemeId::new(u16::from_le_bytes(unsafe {
-                    [*base.add(i), *base.add(i + 1)]
-                }));
+                let head = u32::from_le_bytes(unsafe { *base.add(i).cast::<[u8; 4]>() });
+                if head == TAG {
+                    i += 7;
+                    continue;
+                }
+
+                let id = LexemeId::new(head as u16);
                 match id {
+                    LexemeId::I32 => i += 6,
+                    LexemeId::EQUAL => i += 2,
                     LexemeId::OPEN => {
                         i += 2;
                         depth += 1;
@@ -900,7 +914,8 @@ impl BinarySourceExt for ParserSource<'_> {
     fn next_lexeme_if(&mut self, id: LexemeId) -> Result<bool, ParserError> {
         let found = self.peek_lexeme_id()? == Some(id);
         if found {
-            self.take::<2>()?;
+            // SAFETY: the window holds the id that was peeked.
+            unsafe { self.advance_unchecked(2) };
         }
         Ok(found)
     }
@@ -1037,8 +1052,11 @@ mod tests {
 
     #[test]
     fn skip_value_skips_nested_containers_and_long_strings() {
-        // { id={ "aaaa..." rgb { 1 2 3 } f64 } } 0x1234
-        let mut data = vec![0x03, 0, 0x2d, 0x28, 0x01, 0, 0x03, 0, 0x0f, 0, 100, 0];
+        // { id={ "SWE" i32 "aaaa..." rgb { 1 2 3 } f64 } } 0x1234
+        let mut data = vec![0x03, 0, 0x2d, 0x28, 0x01, 0, 0x03, 0];
+        data.extend([0x0f, 0, 3, 0, b'S', b'W', b'E']);
+        data.extend([0x0c, 0, 4, 0, 4, 0]);
+        data.extend([0x0f, 0, 100, 0]);
         data.extend([b'a'; 100]);
         data.extend([0x43, 0x02, 0x03, 0]);
         for _ in 0..3 {
@@ -1071,6 +1089,50 @@ mod tests {
                 let err = source.skip_value(id).unwrap_err();
                 assert_eq!(err.kind(), ReaderErrorKind::Eof);
             }
+        }
+    }
+
+    /// The fast loop of a skip ends like one careful step at a time does.
+    #[quickcheck_macros::quickcheck]
+    fn skip_value_is_the_same_as_steps(choices: Vec<usize>, cut: usize) {
+        // The payloads hold the ids of an open and a close.
+        const LEXEMES: &[&[u8]] = &[
+            b"\x03\0",
+            b"\x03\0",
+            b"\x04\0",
+            b"\x01\0",
+            b"\x2d\x28",
+            b"\x0f\0\x03\0\x04\0\x04",
+            b"\x0f\0\x04\0\x04\0\x04\0",
+            b"\x17\0\x03\0\x03\0\x03",
+            b"\x5e\x0d\x03\0\x04\0\x04",
+            b"\x0c\0\x04\0\x04\0",
+            b"\x14\0\x03\0\x03\0",
+            b"\x0e\0\x04",
+            b"\x67\x01\x04\0\x04\0\x04\0\x04\0",
+            b"\x40\x0d\x04",
+            b"\x4e\x0d\x04\0\x04\0\x04\0\x04",
+            b"\x43\x02\x03\0\x14\0\0\0\0\0\x14\0\0\0\0\0\x14\0\0\0\0\0\x04\0",
+        ];
+
+        let lexemes = choices.iter().map(|x| LEXEMES[x % LEXEMES.len()]);
+        let data = lexemes.collect::<Vec<_>>().concat();
+        // An allocation of its own lets miri see a read past the end.
+        let data: Box<[u8]> = data[..data.len().saturating_sub(cut % 10)].into();
+
+        let mut steps = ParserSource::from_slice(&data);
+        let mut stepped = Ok(());
+        let mut depth = 1;
+        while depth > 0 && stepped.is_ok() {
+            stepped = steps.skip_step(&mut depth);
+        }
+        let stepped = stepped.map_err(|e| (e.kind(), e.position()));
+
+        let (slice, stream) = parsers(&data, 7, 17);
+        for mut source in [slice, stream] {
+            let skipped = source.skip_value(LexemeId::OPEN);
+            assert_eq!(skipped.map_err(|e| (e.kind(), e.position())), stepped);
+            assert_eq!(source.position(), steps.position());
         }
     }
 
