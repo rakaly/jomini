@@ -5,7 +5,10 @@ use serde::{
     Deserialize,
     de::{self, DeserializeOwned, Deserializer as _},
 };
-use std::{collections::HashMap, fmt};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+};
 
 fn from_windows1252_slice<'a, T: Deserialize<'a>>(data: &'a [u8]) -> Result<T, Error> {
     TextDeserializer::from_slice(data, Windows1252Encoding::new()).deserialize()
@@ -1093,7 +1096,7 @@ fn test_header_enum_offsets(#[case] data: &[u8], #[case] expected: &str) {
 #[cfg_attr(miri, ignore)] // too slow
 fn test_header_enum_offsets_default_buffer() {
     for shift in 0..64 {
-        let mut data = vec![b' '; 32_740 + shift];
+        let mut data = vec![b' '; source::BUFFER_LEN - 28 + shift];
         data.extend_from_slice(b"c = v          {          1 }");
         let slice = from_windows1252_slice::<OneField>(&data).unwrap_err();
         let reader = from_windows1252_reader::<OneField>(&data[..]).unwrap_err();
@@ -1267,16 +1270,17 @@ fn test_equal_after_whitespace_word() {
 #[test]
 #[cfg_attr(miri, ignore)] // too slow
 fn test_long_token_from_small_reads() {
+    let len = source::BUFFER_LEN / 8 * 7;
     let mut data = b"a=\"".to_vec();
-    data.extend(std::iter::repeat_n(b'x', 30_000));
+    data.extend(std::iter::repeat_n(b'x', len));
     data.extend_from_slice(b"\" b=");
-    data.extend(std::iter::repeat_n(b'y', 30_000));
+    data.extend(std::iter::repeat_n(b'y', len));
 
     let encoding = Windows1252Encoding::new();
     let mut deserializer = TextDeserializer::from_reader(Trickle(&data), encoding);
     let actual: HashMap<String, String> = deserializer.deserialize().unwrap();
-    assert_eq!(actual["a"].len(), 30_000);
-    assert_eq!(actual["b"].len(), 30_000);
+    assert_eq!(actual["a"].len(), len);
+    assert_eq!(actual["b"].len(), len);
 }
 
 #[test]
@@ -1564,25 +1568,35 @@ fn document(choices: &[u8]) -> Vec<u8> {
 }
 
 /// The value, or the error and whether the buffer was too small.
-fn outcome(result: Result<AnyValue, Error>) -> Result<String, (bool, String)> {
-    result.map(|x| x.to_string()).map_err(|e| {
+fn outcome<T: fmt::Debug>(result: Result<T, Error>) -> Result<String, (bool, String)> {
+    result.map(|x| format!("{x:?}")).map_err(|e| {
         let small = matches!(e.kind(), ErrorKind::BufferTooSmall);
         (small, e.to_string())
     })
 }
 
 /// Readers give the same value or error as a slice, with its offset, unless
-/// the buffer is too small for a token.
+/// the buffer is too small for a token, also when the values are skipped.
 fn reader_matches_slice(data: &[u8]) -> bool {
-    let expected = outcome(from_windows1252_slice(data));
+    type Skipped = BTreeMap<String, de::IgnoredAny>;
+    type SkippedFields = BTreeMap<String, Skipped>;
+
+    reader_matches_slice_as::<AnyValue>(data)
+        && reader_matches_slice_as::<Skipped>(data)
+        && reader_matches_slice_as::<SkippedFields>(data)
+}
+
+fn reader_matches_slice_as<T: DeserializeOwned + fmt::Debug>(data: &[u8]) -> bool {
+    let expected = outcome(from_windows1252_slice::<T>(data));
     let same = |actual: Result<String, (bool, String)>| {
         actual == expected || matches!(actual, Err((true, _)))
     };
 
-    outcome(from_windows1252_reader(data)) == expected
-        && outcome(trickle(data, 4096)) == expected
+    outcome(from_windows1252_reader::<T>(data)) == expected
+        && outcome(trickle::<T>(data, 4096)) == expected
         && [8, 13, 32].into_iter().all(|size| {
-            same(outcome(reader_with_buf(data, size))) && same(outcome(trickle(data, size)))
+            same(outcome(reader_with_buf::<T>(data, size)))
+                && same(outcome(trickle::<T>(data, size)))
         })
 }
 

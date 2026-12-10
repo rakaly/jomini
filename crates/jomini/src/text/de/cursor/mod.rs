@@ -173,7 +173,7 @@ impl<R: Read, E> TextDeserializer<ReaderSource<R>, E> {
         T::deserialize(self)
     }
 
-    /// Deserialize data from `reader` with a 32 KiB buffer.
+    /// Deserialize data from `reader` with a 128 KiB buffer.
     pub fn from_reader(reader: R, encoding: E) -> Self {
         Self::new(ReaderSource::new(reader), encoding)
     }
@@ -385,6 +385,36 @@ impl<'de, S: Source<'de>, E> TextDeserializer<S, E> {
             Ok(())
         } else {
             Err(self.scan_failed(self.eof()))
+        }
+    }
+
+    /// Read the open token that nearly always starts right after the operator
+    /// of a block, or return `false` and read nothing.
+    #[inline(always)]
+    fn read_open(&mut self) -> bool {
+        let found = !self.peeked && self.source.window().get(self.pending) == Some(&b'{');
+        if found {
+            self.tok = Tok::open(self.pending);
+            self.pending += 1;
+        }
+        found
+    }
+
+    /// Read the value that comes next when it is an unquoted scalar right
+    /// after its operator, whose end is in the window, or return `false` and
+    /// read nothing.
+    #[inline(always)]
+    fn read_unquoted(&mut self) -> bool {
+        if self.peeked {
+            return false;
+        }
+        match scan::unquoted_at(self.source.window(), self.pending) {
+            Some(tok) => {
+                self.tok = tok;
+                self.pending = tok.next();
+                true
+            }
+            None => false,
         }
     }
 
@@ -1749,12 +1779,14 @@ impl<'de, S: Source<'de>, E: Encoding> de::Deserializer<'de> for ValueDeserializ
     where
         V: Visitor<'de>,
     {
-        let tok = self.de.peek()?.ok_or_else(|| self.de.eof())?;
-        if tok.kind != Kind::Open {
-            return self.de.visit_header_seq(visitor);
+        if !self.de.read_open() {
+            let tok = self.de.peek()?.ok_or_else(|| self.de.eof())?;
+            if tok.kind != Kind::Open {
+                return self.de.visit_header_seq(visitor);
+            }
+            self.de.take(tok);
         }
 
-        self.de.take(tok);
         let mut seq = Seq::new(self.de);
         let result = match visitor.visit_seq(&mut seq) {
             Ok(result) => result,
@@ -1793,7 +1825,9 @@ impl<'de, S: Source<'de>, E: Encoding> de::Deserializer<'de> for ValueDeserializ
     where
         V: Visitor<'de>,
     {
-        self.de.read()?;
+        if !self.de.read_open() {
+            self.de.read()?;
+        }
         if self.de.tok.kind == Kind::Open {
             visitor.visit_map(Map::<_, _, false, false> { de: self.de })
         } else {
@@ -1818,7 +1852,9 @@ impl<'de, S: Source<'de>, E: Encoding> de::Deserializer<'de> for ValueDeserializ
                 state: 0,
             })
         } else {
-            self.de.read()?;
+            if !self.de.read_open() {
+                self.de.read()?;
+            }
             if self.de.tok.kind == Kind::Open {
                 visitor.visit_map(Map::<_, _, false, true> { de: self.de })
             } else {
@@ -1853,7 +1889,13 @@ impl<'de, S: Source<'de>, E: Encoding> de::Deserializer<'de> for ValueDeserializ
     where
         V: Visitor<'de>,
     {
-        self.de.read()?;
+        if self.de.read_unquoted() {
+            return visitor.visit_unit();
+        }
+
+        if !self.de.read_open() {
+            self.de.read()?;
+        }
         if !self.de.tok.is_scalar() {
             if self.de.tok.kind == Kind::Open {
                 self.de.skip_block()?;

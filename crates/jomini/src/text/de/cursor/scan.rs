@@ -52,6 +52,12 @@ impl Tok {
         Tok::new(Kind::Unquoted, at, at, at)
     }
 
+    /// An open token at `at`.
+    #[inline]
+    pub fn open(at: usize) -> Self {
+        Tok::punct(Kind::Open, at, 1)
+    }
+
     /// A close token at `at`.
     #[inline]
     pub fn close(at: usize) -> Self {
@@ -254,6 +260,22 @@ pub(crate) fn token_fast(window: &[u8]) -> Option<Tok> {
             return None;
         }
     }
+}
+
+/// The unquoted scalar whose first byte is at `at`, when it starts with a
+/// frequent byte and the window has the byte after it.
+#[inline(always)]
+pub(crate) fn unquoted_at(window: &[u8], at: usize) -> Option<Tok> {
+    let rest = window.get(at..)?;
+    if !matches!(rest.first()?, b'a'..=b'z' | b'0'..=b'9' | b'A'..=b'Z' | b'-') {
+        return None;
+    }
+    let len = rest.iter().position(|&x| is_boundary(x))?;
+    let end = at + len;
+
+    // A space after a scalar is consumed with it, as by `token_fast`.
+    let next = end + usize::from(rest[len] == b' ');
+    Some(Tok::new(Kind::Unquoted, at, end, next))
 }
 
 /// Scan the token that starts after the whitespace at `window[at..]` into
@@ -638,11 +660,23 @@ pub(crate) fn skip_block(window: &[u8], state: &mut Skip) -> Result<usize, usize
             SkipMode::None => 'none: loop {
                 // Process 8 bytes at a time while they contain no quote or
                 // comment, which halved the time spent skipping in EU4 saves.
-                // Most words have no brace either, which one test finds.
                 while let Some(chunk) = window.get(i..).and_then(<[u8]>::first_chunk::<8>)
                     && window.len() - i > 8
                 {
                     let data = u64::from_le_bytes(*chunk);
+
+                    // Most words have no brace either, which fewer
+                    // instructions find than where the bytes are. The sum is for
+                    // `{`, `}`, and above, and the difference is for a quote
+                    // or `#`. A carry or a borrow only adds to the words that
+                    // are looked at.
+                    let brace = data.wrapping_add(repeat_byte(0x80 - b'{'));
+                    let quote =
+                        ((data | repeat_byte(1)) ^ repeat_byte(b'#')).wrapping_sub(repeat_byte(1));
+                    if (brace | quote) & repeat_byte(0x80) == 0 {
+                        i += 8;
+                        continue;
+                    }
 
                     // A quote and a `#` differ only in their lowest bit.
                     let quote_or_comment = Matches::new(data | repeat_byte(1), b'#');
@@ -908,6 +942,31 @@ mod tests {
 
         let data = b" a=\"}\"\"}\" } x";
         assert_eq!(skip_block(data, &mut Skip::new()), Ok(11));
+    }
+
+    /// The word test finds a brace and a `#` at any place in a word, also
+    /// next to bytes that carry or borrow into it.
+    #[test]
+    fn test_skip_block_word_carry() {
+        for filler in [0, 1, b'!', b'z', b'~', 0x80, 0xfa, 0xfb, 0xff] {
+            for at in 0..16 {
+                let mut data = [filler; 40];
+                data[at] = b'}';
+                let mut state = Skip::new();
+                assert_eq!(skip_block(&data, &mut state), Ok(at + 1));
+
+                data[at] = b'{';
+                let mut state = Skip::new();
+                assert_eq!(skip_block(&data, &mut state), Err(40));
+                assert_eq!(state.depth, 2, "{filler:#x} at {at}");
+
+                data[at] = b'#';
+                data[at + 1] = b'}';
+                let mut state = Skip::new();
+                assert_eq!(skip_block(&data, &mut state), Err(40));
+                assert_eq!(state.mode, SkipMode::Comment, "{filler:#x} at {at}");
+            }
+        }
     }
 
     #[test]
