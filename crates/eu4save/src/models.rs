@@ -1447,8 +1447,16 @@ fn default_strength() -> f32 {
 pub struct ActiveWar {
     pub name: String,
     pub history: WarHistory,
+    /// Countries that have been in the war, including those that left it
     #[jomini(duplicated, default)]
     pub participants: Vec<WarParticipant>,
+    /// The attackers that are still in the war. A war that is over can stay in
+    /// the save with no attackers or no defenders
+    #[jomini(default)]
+    pub attackers: Vec<CountryTag>,
+    /// The defenders that are still in the war
+    #[jomini(default)]
+    pub defenders: Vec<CountryTag>,
     pub original_attacker: CountryTag,
     pub original_defender: CountryTag,
 }

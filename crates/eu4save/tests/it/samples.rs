@@ -446,6 +446,21 @@ fn test_paperman_text() -> Result<(), Box<dyn Error>> {
     assert_eq!(celestial.imperial_influence, 98.42);
     assert_eq!(game.great_projects["hagia_sophia"].development_tier, 1);
     assert_eq!(game.revolution.as_ref().unwrap().target, None);
+
+    let war = |name: &str| game.active_wars.iter().find(|x| x.name == name).unwrap();
+    // JMB is a participant, but left
+    let ayutthaya = war("Ayutthayan-Delian Imperialist War");
+    assert_eq!(ayutthaya.participants[4].tag, "JMB");
+    assert_eq!(ayutthaya.attackers, ["AYU"]);
+    assert_eq!(ayutthaya.defenders, ["DLI", "MLC", "PGR"]);
+
+    // All that are left of these wars is one of the sides
+    let berry = war("Burgundian Conquest of Berry");
+    assert!(berry.attackers.is_empty());
+    assert_eq!(berry.defenders, ["FRA"]);
+    let heresy = war("2nd Qara Qoyunlu Purge of Farsi Heresy");
+    assert_eq!(heresy.attackers, ["PER", "SRV", "TAB"]);
+    assert!(heresy.defenders.is_empty());
     Ok(())
 }
 
