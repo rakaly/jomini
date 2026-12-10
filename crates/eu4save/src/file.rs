@@ -273,21 +273,7 @@ fn verify_zip_entry(
 
 #[cfg(target_family = "wasm")]
 mod platform_crc {
-    pub(super) struct Crc(rawzip::Crc32);
-
-    impl Crc {
-        pub(super) fn new() -> Self {
-            Self(rawzip::Crc32::new())
-        }
-
-        pub(super) fn update(&mut self, data: &[u8]) {
-            self.0.update(data);
-        }
-
-        pub(super) fn checksum(&self) -> u32 {
-            self.0.checksum()
-        }
-    }
+    pub(super) use crate::crc::Crc32 as Crc;
 }
 
 #[cfg(not(target_family = "wasm"))]
