@@ -911,6 +911,21 @@ pub struct Country {
     /// the groups in the order of the game files
     #[jomini(default)]
     pub assimilated_culture_groups: Vec<u16>,
+    /// Relations with other countries in the order of the save. Those equal to
+    /// the default [`Relation`], which are nearly all of them, are left out.
+    #[jomini(default, deserialize_with = "deserialize_relations")]
+    pub active_relations: Vec<(CountryTag, Relation)>,
+}
+
+/// How a country stands with another one
+// Relations that equal the default are left out, so a field that is not in the
+// save must get its `Default`, not one from a `default = "function"`.
+#[derive(Debug, Clone, Default, PartialEq, JominiDeserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct Relation {
+    /// The country has a truce with the other one
+    #[jomini(default, deserialize_with = "deserialize_token_bool")]
+    pub truce: bool,
 }
 
 #[derive(Debug, Clone, JominiDeserialize)]
