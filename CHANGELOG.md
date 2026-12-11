@@ -1,3 +1,9 @@
+## v0.39.1 - 2026-12-11
+
+- ~10% improvement in text and binary parsing performance. [#364](https://github.com/rakaly/jomini/pull/364) [#365](https://github.com/rakaly/jomini/pull/365)
+- Fix binary deserialization dropping the message of a failed reader. A corrupt zip entry now reports an error like `corrupt deflate stream (offset: 10)` instead of `other error`. [#348](https://github.com/rakaly/jomini/pull/348)
+- A reader that fails with `UnexpectedEof` during binary deserialization is now an I/O error instead of `ErrorKind::Eof`. [#348](https://github.com/rakaly/jomini/pull/348)
+
 ## v0.39.0 - 2026-11-25
 
 - Convert parsed files and edited values to JSON, optionally with variables resolved. [#338](https://github.com/rakaly/jomini/pull/338)
