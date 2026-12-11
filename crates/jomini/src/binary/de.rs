@@ -4,7 +4,7 @@ use super::{
     lexer::{LexemeId, Lexer},
 };
 use crate::{
-    BinarySourceExt, DeserializeError, DeserializeErrorKind, Error, ParserSource,
+    BinarySourceExt, DeserializeError, DeserializeErrorKind, Error, ErrorKind, ParserSource,
     binary::{BinaryFlavor, FailedResolveStrategy, TokenResolver},
     de::ColorSequence,
 };
@@ -149,10 +149,12 @@ impl<'de, 'res: 'de, RES: TokenResolver, F: BinaryFlavor> MapAccess<'de>
     {
         loop {
             match self.de.parser.read_id() {
-                Ok(LexemeId::CLOSE) => return Ok(None),
-                Ok(LexemeId::OPEN) => {
-                    let _ = self.de.parser.read_id()?;
+                Ok(LexemeId::CLOSE) if self.root => {
+                    return Err(root_close(self.de.parser.position() - 2));
                 }
+                Ok(LexemeId::CLOSE) => return Ok(None),
+                // Ghost object
+                Ok(LexemeId::OPEN) => self.de.parser.skip_value(LexemeId::OPEN)?,
                 Ok(token) => {
                     return seed
                         .deserialize(OndemandTokenDeserializer {
@@ -195,6 +197,41 @@ struct OndemandTokenDeserializer<'a, 'de: 'a, 'res: 'de, RES: 'a, F> {
 impl<'a, 'de: 'a, 'res: 'de, RES: TokenResolver, F: BinaryFlavor>
     OndemandTokenDeserializer<'a, 'de, 'res, RES, F>
 {
+    /// Visit the container whose open was read. See
+    /// [`BinaryFormatDeserializer::visit_container_seq`].
+    fn visit_container_seq<V>(self, visitor: V) -> Result<V::Value, Error>
+    where
+        V: de::Visitor<'de>,
+    {
+        let start = self.de.parser.position();
+        let mut seq = OndemandSeq::new(self.de);
+        let result = match visitor.visit_seq(&mut seq) {
+            Ok(result) => result,
+            Err(err) => {
+                let parser = &mut seq.de.parser;
+                if parser.position() == start {
+                    // The error of the visitor says more than that the data
+                    // ends in the container.
+                    let _ = parser.skip_value(LexemeId::OPEN);
+                }
+                return Err(err);
+            }
+        };
+
+        if !seq.hit_end {
+            // For when we are deserializing an array that doesn't read
+            // the closing token
+            let ender = self.de.parser.read_id()?;
+            if ender != LexemeId::CLOSE {
+                return Err(Error::invalid_syntax(
+                    "Expected sequence to be terminated with an end token",
+                    self.de.parser.position(),
+                ));
+            }
+        }
+        Ok(result)
+    }
+
     fn deser<V>(self, visitor: V) -> Result<V::Value, Error>
     where
         V: de::Visitor<'de>,
@@ -226,7 +263,7 @@ impl<'a, 'de: 'a, 'res: 'de, RES: TokenResolver, F: BinaryFlavor>
                     .flavor
                     .visit_f64(self.de.parser.read_compact_f64(lexeme)?),
             ),
-            LexemeId::OPEN => visitor.visit_seq(OndemandSeq::new(self.de)),
+            LexemeId::OPEN => self.visit_container_seq(visitor),
             LexemeId::RGB => {
                 let rgb = self.de.parser.read_rgb()?;
                 visitor.visit_seq(ColorSequence::new(rgb))
@@ -503,20 +540,7 @@ impl<'a, 'de: 'a, 'res: 'de, RES: TokenResolver, F: BinaryFlavor> de::Deserializ
         V: Visitor<'de>,
     {
         if self.token == LexemeId::OPEN {
-            let mut seq = OndemandSeq::new(self.de);
-            let result = visitor.visit_seq(&mut seq)?;
-            if !seq.hit_end {
-                // For when we are deserializing an array that doesn't read
-                // the closing token
-                let ender = self.de.parser.read_id()?;
-                if ender != LexemeId::CLOSE {
-                    return Err(Error::invalid_syntax(
-                        "Expected sequence to be terminated with an end token",
-                        self.de.parser.position(),
-                    ));
-                }
-            }
-            Ok(result)
+            self.visit_container_seq(visitor)
         } else if self.token == LexemeId::RGB {
             let rgb = self.de.parser.read_rgb()?;
             visitor.visit_seq(ColorSequence::new(rgb))
@@ -949,10 +973,7 @@ where
         V: Visitor<'de>,
     {
         self.de.format.on_open();
-        let mut seq = BinarySeqAccess::new(self.de);
-        let result = visitor.visit_seq(&mut seq)?;
-        seq.finish()?;
-        Ok(result)
+        self.de.visit_container_seq(visitor)
     }
 }
 
@@ -1009,6 +1030,62 @@ impl<'de, F: BinaryFormat> BinaryFormatDeserializer<'de, F> {
         let mut cx = BinaryFormatContext::new(self);
         F::skip_value(&mut cx)
     }
+
+    /// Visit the container whose open was read as a sequence.
+    fn visit_container_seq<V>(&mut self, visitor: V) -> Result<V::Value, Error>
+    where
+        V: Visitor<'de>,
+    {
+        let mut seq = BinarySeqAccess::new(self);
+        match visitor.visit_seq(&mut seq) {
+            Ok(value) => {
+                seq.finish()?;
+                Ok(value)
+            }
+            Err(err) => {
+                let unread = seq.is_unread();
+                Err(self.container_failed(err, unread))
+            }
+        }
+    }
+
+    /// Skip a container that a visitor rejected without reading it, as one
+    /// for a number does. A caller that recovers from the error, as with a
+    /// default, would otherwise read on from inside of the container, and
+    /// take its close for that of the object around it.
+    #[cold]
+    #[inline(never)]
+    fn container_failed(&mut self, err: Error, unread: bool) -> Error {
+        if !unread {
+            return err;
+        }
+
+        match self.skip_container() {
+            Err(skip) if matches!(skip.kind(), ErrorKind::Io(_) | ErrorKind::BufferTooSmall) => {
+                skip
+            }
+            _ => err,
+        }
+    }
+
+    /// Skip the rest of the container whose open was read.
+    #[cold]
+    #[inline(never)]
+    fn skip_container(&mut self) -> Result<(), Error> {
+        while !self.source.next_lexeme_if(LexemeId::CLOSE)? {
+            self.skip_value()?;
+        }
+        self.format.on_close();
+        Ok(())
+    }
+}
+
+/// A close at the root, which closes nothing. The data before it was misread,
+/// so what is read so far can't be trusted to be all of it.
+#[cold]
+#[inline(never)]
+fn root_close(position: usize) -> Error {
+    Error::invalid_syntax("unexpected close at the root", position)
 }
 
 impl<'de, F> de::Deserializer<'de> for &mut BinaryFormatDeserializer<'de, F>
@@ -1060,21 +1137,6 @@ where
 
 struct BinaryValueDeserializer<'a, 'de, F> {
     de: &'a mut BinaryFormatDeserializer<'de, F>,
-}
-
-impl<'de, F> BinaryValueDeserializer<'_, 'de, F>
-where
-    F: BinaryFormat,
-{
-    fn visit_container_seq<V>(self, visitor: V) -> Result<V::Value, Error>
-    where
-        V: Visitor<'de>,
-    {
-        let mut seq = BinarySeqAccess::new(self.de);
-        let result = visitor.visit_seq(&mut seq)?;
-        seq.finish()?;
-        Ok(result)
-    }
 }
 
 macro_rules! value_method {
@@ -1194,7 +1256,7 @@ where
         V: Visitor<'de>,
     {
         if self.de.maybe_open_container()? {
-            self.visit_container_seq(visitor)
+            self.de.visit_container_seq(visitor)
         } else {
             let mut cx = BinaryFormatContext::new(self.de);
             F::deserialize_any(&mut cx, visitor)
@@ -1308,17 +1370,21 @@ where
 
             match id {
                 LexemeId::CLOSE => {
+                    if self.root {
+                        return Err(root_close(self.de.source.position()));
+                    }
+
                     // SAFETY: the window holds the id that was peeked.
                     unsafe { self.de.source.advance_unchecked(2) };
                     self.de.format.on_close();
                     return Ok(None);
                 }
                 LexemeId::OPEN => {
-                    // Ghost object: consume open, skip the contained value
+                    // Ghost object
                     // SAFETY: the window holds the id that was peeked.
                     unsafe { self.de.source.advance_unchecked(2) };
                     self.de.format.on_open();
-                    self.de.skip_value()?;
+                    self.de.skip_container()?;
                 }
                 _ => {
                     self.de.format.on_key(id);
@@ -1345,6 +1411,8 @@ where
 struct BinarySeqAccess<'a, 'de, F> {
     de: &'a mut BinaryFormatDeserializer<'de, F>,
     hit_end: bool,
+
+    /// The number of elements that were read, with one whose read failed.
     elements_read: usize,
 }
 
@@ -1355,6 +1423,11 @@ impl<'a, 'de, F> BinarySeqAccess<'a, 'de, F> {
             hit_end: false,
             elements_read: 0,
         }
+    }
+
+    /// Whether the open is all that was read of the container.
+    fn is_unread(&self) -> bool {
+        self.elements_read == 0 && !self.hit_end
     }
 
     fn finish(self) -> Result<(), Error>
@@ -1410,10 +1483,9 @@ where
             self.de.format.on_equal();
         }
 
-        let value = seed.deserialize(BinaryValueDeserializer { de: self.de })?;
         self.elements_read += 1;
-
-        Ok(Some(value))
+        seed.deserialize(BinaryValueDeserializer { de: self.de })
+            .map(Some)
     }
 }
 
@@ -1492,6 +1564,7 @@ mod tests {
     use crate::common::{Date, DateHour};
     use crate::{Encoding, Scalar, Windows1252Encoding};
     use jomini_derive::JominiDeserialize;
+    use rstest::rstest;
     use serde::{Deserialize, de::Deserializer};
     use std::{collections::HashMap, fmt, marker::PhantomData};
 
@@ -3560,5 +3633,107 @@ mod tests {
         let err = TwoFields::deserialize(&mut de).unwrap_err();
         let other = std::io::ErrorKind::Other;
         assert_reader_error(err, other, "the blob changed", ONE_FIELD.len());
+    }
+
+    /// A field that is a default when its value is not a number.
+    fn lossy<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
+        Ok(i32::deserialize(deserializer).unwrap_or(-1))
+    }
+
+    #[derive(Debug, Default, Deserialize, PartialEq)]
+    #[serde(default)]
+    struct Misread {
+        num: i32,
+        #[serde(deserialize_with = "lossy")]
+        lossy: i32,
+        list: Vec<Lossy>,
+        obj: Option<Box<Misread>>,
+    }
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    struct Lossy(#[serde(deserialize_with = "lossy")] i32);
+
+    /// Reads `text` as the binary of it, from a slice and from a reader.
+    fn misread(text: &str) -> Result<Misread, String> {
+        let tokens = ["num", "lossy", "list", "obj", "unknown"];
+        let resolver: HashMap<u16, &str> = (0x5000..).zip(tokens).collect();
+        let mut data = Vec::new();
+        for token in text.split_whitespace() {
+            let id = match token {
+                "=" => LexemeId::EQUAL,
+                "{" => LexemeId::OPEN,
+                "}" => LexemeId::CLOSE,
+                num if num.parse::<i32>().is_ok() => LexemeId::I32,
+                name => {
+                    LexemeId::new(0x5000 + tokens.iter().position(|x| *x == name).unwrap() as u16)
+                }
+            };
+            data.extend(id.0.to_le_bytes());
+            data.extend(token.parse::<i32>().into_iter().flat_map(i32::to_le_bytes));
+        }
+
+        let slice = eu4_builder().deserialize_slice(&data, &resolver);
+        let reader = eu4_builder().deserialize_reader(data.as_slice(), &resolver);
+        let [slice, reader] = [slice, reader].map(|x| x.map_err(|e: Error| e.to_string()));
+        assert_eq!(slice, reader, "{text}");
+        reader
+    }
+
+    #[rstest]
+    #[case::empty("lossy = { } num = 4")]
+    #[case::list("lossy = { 1 2 } num = 4")]
+    #[case::object("lossy = { num = 1 obj = { num = 2 } } num = 4")]
+    #[case::blocks("lossy = { { 1 } { } } num = 4")]
+    fn rejected_container_is_skipped(#[case] text: &str) {
+        let expected = Misread {
+            num: 4,
+            lossy: -1,
+            ..Misread::default()
+        };
+        assert_eq!(misread(text).unwrap(), expected);
+
+        // In an object
+        let actual = misread(&format!("obj = {{ {text} }} num = 5")).unwrap();
+        assert_eq!(actual.obj.as_deref(), Some(&expected));
+        assert_eq!(actual.num, 5);
+    }
+
+    #[test]
+    fn rejected_element_is_skipped() {
+        let actual = misread("list = { 1 { } { 2 { 3 } } 4 } num = 5").unwrap();
+        assert_eq!(actual.list, [1, -1, -1, 4].map(Lossy));
+        assert_eq!(actual.num, 5);
+    }
+
+    #[rstest]
+    #[case("{ }")]
+    #[case("{ 1 }")]
+    #[case("{ 1 2 }")]
+    #[case("{ { } }")]
+    #[case("{ num = 1 }")]
+    #[case("{ num = { 1 } } { 2 }")]
+    fn ghost_object_is_skipped(#[case] ghost: &str) {
+        let actual = misread(&format!("{ghost} obj = {{ {ghost} num = 3 }} num = 4")).unwrap();
+        assert_eq!(actual.obj.unwrap().num, 3);
+        assert_eq!(actual.num, 4);
+    }
+
+    /// The value that is skipped for the key is the close of its object, so
+    /// the object isn't closed.
+    #[rstest]
+    #[case("obj = { unknown } num = 4")]
+    #[case("obj = { num = 3 unknown } num = 4")]
+    fn key_without_value_is_an_error(#[case] text: &str) {
+        misread(text).unwrap_err();
+    }
+
+    #[rstest]
+    #[case("}", 0)]
+    #[case("num = 4 }", 10)]
+    #[case("num = 4 } lossy = 5", 10)]
+    fn close_at_the_root_is_an_error(#[case] text: &str, #[case] offset: usize) {
+        let expected =
+            format!("invalid syntax encountered: unexpected close at the root (offset: {offset})");
+        assert_eq!(misread(text).unwrap_err(), expected);
     }
 }
