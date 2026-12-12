@@ -819,6 +819,8 @@ enum CompressedReaderKind<R: Read> {
     #[cfg(feature = "zstd_c")]
     ZstdC(zstd::stream::Decoder<'static, BufReader<R>>),
     #[cfg(feature = "zstd_rust")]
+    // zstd_c takes priority when both zstd features are enabled
+    #[cfg_attr(feature = "zstd_c", allow(dead_code))]
     ZstdRust(Box<zrip::FrameDecoder<R>>),
 }
 
