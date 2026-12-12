@@ -40,7 +40,6 @@ zstd_c = ["envelope", "dep:zstd"]
 zstd_rust = ["envelope", "dep:zrip"]
 
 [dev-dependencies]
-ciborium = "0.2.2"
 encoding_rs = "0.8"
 # Tests run the lexer on the portable fallback that targets without SIMD use.
 fearless_simd = { version = "1.0", features = ["force_support_fallback"] }
@@ -50,7 +49,6 @@ quickcheck = "1"
 quickcheck_macros = "1"
 rawzip = { workspace = true }
 rstest = "0.26.1"
-serde_json = "1.0.114"
 serde_with = "3.8.1"
 
 [lints.rust]

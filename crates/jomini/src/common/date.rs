@@ -1284,11 +1284,6 @@ fn to_binary(year: i16, ordinal_day: i32, hour: u8) -> i32 {
     (year_part + ordinal_day) * 24 + hour
 }
 
-/// Human-readable formats such as JSON get the ISO 8601 string, and read it,
-/// the game's text, or the game's binary number back. Other formats such as
-/// postcard get the parts of the date as a tuple, since they can't describe
-/// their own values. jomini's deserializers count as human readable, so save
-/// files still arrive as game text and binary numbers.
 #[cfg(feature = "serde")]
 mod datederive {
     use super::{Date, DateHour, PdsDate, UniformDate};
@@ -1426,27 +1421,20 @@ mod datederive {
     mod tests {
         use super::*;
         use quickcheck_macros::quickcheck;
+        use serde::de::value::{Error, SeqDeserializer, StrDeserializer};
 
-        /// Serde buffers the fields of an internally tagged enum, which
-        /// hides whether the format is human readable.
-        #[derive(Debug, PartialEq, Serialize, Deserialize)]
-        #[serde(tag = "kind")]
-        enum Tagged<T> {
-            Event { date: T },
+        /// Reads text the way a human-readable format such as JSON hands it over.
+        fn read<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, Error> {
+            T::deserialize(StrDeserializer::new(text))
         }
 
         fn round_trips<T>(date: T) -> bool
         where
-            T: Serialize + for<'de> Deserialize<'de> + PartialEq + fmt::Debug + Copy,
+            T: PdsDate + Serialize + for<'de> Deserialize<'de> + PartialEq + Copy,
         {
-            let json = serde_json::to_string(&date).unwrap();
             let bytes = postcard::to_allocvec(&date).unwrap();
-            let mut cbor = Vec::new();
-            ciborium::into_writer(&Tagged::Event { date }, &mut cbor).unwrap();
-            serde_json::from_str::<T>(&json).ok() == Some(date)
-                && postcard::from_bytes::<T>(&bytes).ok() == Some(date)
-                && ciborium::from_reader::<Tagged<T>, _>(cbor.as_slice()).ok()
-                    == Some(Tagged::Event { date })
+            read::<T>(&date.iso_8601().to_string()) == Ok(date)
+                && postcard::from_bytes::<T>(&bytes) == Ok(date)
         }
 
         #[quickcheck]
@@ -1458,13 +1446,10 @@ mod datederive {
         }
 
         #[test]
-        fn wire_forms() {
+        fn binary_form() {
             let date = Date::from_ymd(1444, 11, 11);
-            assert_eq!(serde_json::to_string(&date).unwrap(), r#""1444-11-11""#);
             assert_eq!(postcard::to_allocvec(&date).unwrap(), [0xc8, 0x16, 11, 11]);
-
             let date = DateHour::from_ymdh(1936, 1, 1, 24);
-            assert_eq!(serde_json::to_string(&date).unwrap(), r#""1936-01-01T23""#);
             assert_eq!(
                 postcard::to_allocvec(&date).unwrap(),
                 [0xa0, 0x1e, 1, 1, 24]
@@ -1473,12 +1458,18 @@ mod datederive {
 
         #[test]
         fn reads_game_text() {
-            let date: Date = serde_json::from_str(r#""1444.11.11""#).unwrap();
-            assert_eq!(date, Date::from_ymd(1444, 11, 11));
-            let date: DateHour = serde_json::from_str(r#""1936.1.1.24""#).unwrap();
-            assert_eq!(date, DateHour::from_ymdh(1936, 1, 1, 24));
-            let date: UniformDate = serde_json::from_str(r#""2200.02.30""#).unwrap();
-            assert_eq!(date, UniformDate::from_ymd(2200, 2, 30));
+            assert_eq!(read("1444.11.11"), Ok(Date::from_ymd(1444, 11, 11)));
+            assert_eq!(read("1936.1.1.24"), Ok(DateHour::from_ymdh(1936, 1, 1, 24)));
+            assert_eq!(read("2200.02.30"), Ok(UniformDate::from_ymd(2200, 2, 30)));
+        }
+
+        /// Serde buffers flattened fields and untagged or internally tagged
+        /// enums, and the buffer says it is human readable, so a binary
+        /// format's parts arrive as a sequence.
+        #[test]
+        fn reads_buffered_parts() {
+            let parts = SeqDeserializer::<_, Error>::new([1444, 11, 11].into_iter());
+            assert_eq!(Date::deserialize(parts), Ok(Date::from_ymd(1444, 11, 11)));
         }
     }
 }

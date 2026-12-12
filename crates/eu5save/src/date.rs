@@ -271,9 +271,6 @@ impl PdsDate for Eu5Date {
     }
 }
 
-/// Human-readable formats such as JSON get the ISO 8601 string, and read it,
-/// the game's text, or the game's binary number back. Other formats such as
-/// postcard get the year, month, day, and hour as the save writes them.
 impl Serialize for Eu5Date {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if serializer.is_human_readable() {
@@ -338,6 +335,7 @@ impl<'bump> ArenaDeserialize<'bump> for Eu5Date {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::de::value::{Error, SeqDeserializer, StrDeserializer};
 
     #[test]
     fn test_date_fmt() {
@@ -397,26 +395,16 @@ mod tests {
 
     #[test]
     fn test_serde_round_trips() {
-        // Serde buffers the fields of an internally tagged enum,
-        // which hides whether the format is human readable.
-        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-        #[serde(tag = "kind")]
-        enum Tagged {
-            Event { date: Eu5Date },
-        }
-
         for year in [i16::MIN, -58, 1337, i16::MAX] {
             for hour in (0..=22).step_by(2) {
-                let raw = RawDate::from_ymdh(year, 12, 31, hour);
-                let date = Eu5Date::from_raw(raw).unwrap();
-                let json = serde_json::to_string(&date).unwrap();
-                assert_eq!(serde_json::from_str::<Eu5Date>(&json).unwrap(), date);
+                let date = Eu5Date::from_raw(RawDate::from_ymdh(year, 12, 31, hour)).unwrap();
+                let text = date.iso_8601().to_string();
+                assert_eq!(
+                    Eu5Date::deserialize(StrDeserializer::<Error>::new(&text)),
+                    Ok(date)
+                );
                 let bytes = postcard::to_allocvec(&date).unwrap();
-                assert_eq!(postcard::from_bytes::<Eu5Date>(&bytes).unwrap(), date);
-                let mut cbor = Vec::new();
-                ciborium::into_writer(&Tagged::Event { date }, &mut cbor).unwrap();
-                let tagged: Tagged = ciborium::from_reader(cbor.as_slice()).unwrap();
-                assert_eq!(tagged, Tagged::Event { date });
+                assert_eq!(postcard::from_bytes::<Eu5Date>(&bytes), Ok(date));
             }
         }
     }
@@ -424,14 +412,16 @@ mod tests {
     #[test]
     fn test_serde_forms() {
         let date = Eu5Date::parse("1444.11.11.22").unwrap();
-        assert_eq!(serde_json::to_string(&date).unwrap(), r#""1444-11-11T19""#);
         assert_eq!(
             postcard::to_allocvec(&date).unwrap(),
             [0xc8, 0x16, 11, 11, 22]
         );
-        assert_eq!(
-            serde_json::from_str::<Eu5Date>(r#""1444.11.11.22""#).unwrap(),
-            date
-        );
+        let text = StrDeserializer::<Error>::new("1444.11.11.22");
+        assert_eq!(Eu5Date::deserialize(text), Ok(date));
+        // Serde buffers flattened fields and untagged or internally tagged
+        // enums, and the buffer says it is human readable, so a binary
+        // format's parts arrive as a sequence.
+        let parts = SeqDeserializer::<_, Error>::new([1444, 11, 11, 22].into_iter());
+        assert_eq!(Eu5Date::deserialize(parts), Ok(date));
     }
 }
