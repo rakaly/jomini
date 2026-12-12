@@ -188,6 +188,43 @@ impl ExpandedRawDate {
         Self::_parse(s.as_ref())
     }
 
+    /// Parses what [`DateFormat::Iso8601`] writes: a year with an optional
+    /// sign, then `-MM-DD`, then an optional `THH` on a 0-23 clock.
+    fn parse_iso_8601(data: &[u8]) -> Option<Self> {
+        let (sign, data) = match data {
+            [b'-', rest @ ..] => (-1, rest),
+            _ => (1, data),
+        };
+        let year_len = data.iter().position(|&b| b == b'-')?;
+        let (year, data) = data.split_at(year_len);
+        if year.is_empty() {
+            return None;
+        }
+        let year = year.iter().try_fold(0i32, |acc, &b| {
+            let digit = b.is_ascii_digit().then(|| i32::from(b - b'0'))?;
+            acc.checked_mul(10)?.checked_add(digit)
+        })?;
+        let year = i16::try_from(sign * year).ok()?;
+
+        let two = |hi: u8, lo: u8| {
+            (hi.is_ascii_digit() && lo.is_ascii_digit()).then(|| (hi - b'0') * 10 + (lo - b'0'))
+        };
+        let (date, hour) = match *data {
+            [ref date @ .., b'T', h1, h2] => (date, two(h1, h2).filter(|&h| h < 24)? + 1),
+            _ => (data, 0),
+        };
+        let [b'-', m1, m2, b'-', d1, d2] = *date else {
+            return None;
+        };
+
+        Some(ExpandedRawDate {
+            year,
+            month: two(m1, m2)?,
+            day: two(d1, d2)?,
+            hour,
+        })
+    }
+
     #[inline]
     fn _parse(data: &[u8]) -> Option<Self> {
         let (year, data) = to_i64_t(data).ok()?;
@@ -431,6 +468,24 @@ impl RawDate {
             .filter(|_| to_i64_t(s).is_ok_and(|t| !t.1.is_empty()))
             .ok_or(DateError)
     }
+
+    /// Parses the ISO 8601 form that [`PdsDate::iso_8601`] writes:
+    /// `YYYY-MM-DD`, then an optional hour such as `T00` on a 0-23 clock.
+    /// The hour is stored one higher, as [`RawDate`] keeps a zero hour for a
+    /// date without one.
+    ///
+    /// ```
+    /// use jomini::common::{PdsDate, RawDate};
+    /// let date = RawDate::parse_iso_8601("1936-01-01T00").unwrap();
+    /// assert_eq!(date, RawDate::from_ymdh(1936, 1, 1, 1));
+    /// assert_eq!(date.iso_8601().to_string(), "1936-01-01T00");
+    /// assert!(!RawDate::parse_iso_8601("1444-11-11").unwrap().has_hour());
+    /// ```
+    pub fn parse_iso_8601<T: AsRef<[u8]>>(s: T) -> Result<Self, DateError> {
+        ExpandedRawDate::parse_iso_8601(s.as_ref())
+            .and_then(Self::from_expanded)
+            .ok_or(DateError)
+    }
 }
 
 impl PdsDate for RawDate {
@@ -553,6 +608,23 @@ impl Date {
     #[inline]
     pub fn parse<T: AsRef<[u8]>>(s: T) -> Result<Self, DateError> {
         Self::_parse(s.as_ref())
+    }
+
+    /// Parses the ISO 8601 form that [`PdsDate::iso_8601`] writes.
+    ///
+    /// ```
+    /// use jomini::common::{Date, PdsDate};
+    /// let date = Date::parse_iso_8601("1444-11-11").expect("to parse date");
+    /// assert_eq!(date, Date::from_ymd(1444, 11, 11));
+    ///
+    /// let ancient = Date::from_ymd(-58, 1, 1);
+    /// assert_eq!(Date::parse_iso_8601(ancient.iso_8601().to_string()), Ok(ancient));
+    /// assert!(Date::parse_iso_8601("1444.11.11").is_err());
+    /// ```
+    pub fn parse_iso_8601<T: AsRef<[u8]>>(s: T) -> Result<Self, DateError> {
+        ExpandedRawDate::parse_iso_8601(s.as_ref())
+            .and_then(Self::from_expanded)
+            .ok_or(DateError)
     }
 
     #[inline]
@@ -873,6 +945,22 @@ impl DateHour {
             .ok_or(DateError)
     }
 
+    /// Parses the ISO 8601 form that [`PdsDate::iso_8601`] writes, where the
+    /// hour is on a 0-23 clock.
+    ///
+    /// ```rust
+    /// use jomini::common::DateHour;
+    /// let date = DateHour::parse_iso_8601("1936-01-01T23");
+    /// assert_eq!(date, Ok(DateHour::from_ymdh(1936, 1, 1, 24)));
+    /// assert!(DateHour::parse_iso_8601("1936-01-01").is_err());
+    /// assert!(DateHour::parse_iso_8601("1936-01-01T24").is_err());
+    /// ```
+    pub fn parse_iso_8601<T: AsRef<[u8]>>(s: T) -> Result<Self, DateError> {
+        ExpandedRawDate::parse_iso_8601(s.as_ref())
+            .and_then(Self::from_expanded)
+            .ok_or(DateError)
+    }
+
     /// Decode a number extracted from the binary format into a date.
     #[inline]
     pub fn from_binary(s: i32) -> Option<Self> {
@@ -1061,6 +1149,19 @@ impl UniformDate {
             .and_then(Self::from_expanded)
             .ok_or(DateError)
     }
+
+    /// Parses the ISO 8601 form that [`PdsDate::iso_8601`] writes.
+    ///
+    /// ```rust
+    /// use jomini::common::UniformDate;
+    /// let date = UniformDate::parse_iso_8601("2200-02-30");
+    /// assert_eq!(date, Ok(UniformDate::from_ymd(2200, 2, 30)));
+    /// ```
+    pub fn parse_iso_8601<T: AsRef<[u8]>>(s: T) -> Result<Self, DateError> {
+        ExpandedRawDate::parse_iso_8601(s.as_ref())
+            .and_then(Self::from_expanded)
+            .ok_or(DateError)
+    }
 }
 
 impl PdsDate for UniformDate {
@@ -1185,140 +1286,260 @@ fn to_binary(year: i16, ordinal_day: i32, hour: u8) -> i32 {
 #[cfg(feature = "serde")]
 mod datederive {
     use super::{Date, DateHour, PdsDate, UniformDate};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer, de, de::Visitor};
-    use std::fmt;
+    use serde::{
+        Deserialize, Deserializer, Serialize, Serializer,
+        de::{
+            self, DeserializeOwned, SeqAccess, Unexpected, Visitor, value::SeqAccessDeserializer,
+        },
+    };
+    use std::{fmt, marker::PhantomData};
 
-    impl Serialize for Date {
-        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-        where
-            S: Serializer,
-        {
-            serializer.serialize_str(self.iso_8601().to_string().as_str())
+    trait SerdeDate: PdsDate + Sized {
+        /// What a deserialization error says it expected, such as "a date".
+        const EXPECTING: &'static str;
+
+        /// The date's fields, for formats that aren't human readable.
+        type Parts: Serialize + DeserializeOwned + fmt::Debug + Copy;
+
+        /// Splits the date into its parts.
+        fn parts(&self) -> Self::Parts;
+
+        /// The date of the parts, or `None` if they don't make one.
+        fn from_parts(parts: Self::Parts) -> Option<Self>;
+
+        /// Parses the game's text form.
+        fn parse_game(s: &str) -> Option<Self>;
+
+        /// Parses the form that [`PdsDate::iso_8601`] writes.
+        fn parse_iso(s: &str) -> Option<Self>;
+
+        /// Decodes the game's binary number, for types that have one.
+        fn from_binary(_v: i32) -> Option<Self> {
+            None
+        }
+
+        /// Human-readable formats such as JSON get [`PdsDate::iso_8601`],
+        /// and other formats such as postcard get [`SerdeDate::Parts`].
+        fn serialize_date<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            if serializer.is_human_readable() {
+                serializer.collect_str(&self.iso_8601())
+            } else {
+                self.parts().serialize(serializer)
+            }
+        }
+
+        /// Reads what [`SerdeDate::serialize_date`] writes. Human-readable
+        /// formats, which include jomini's save deserializers, may also give
+        /// the game's text or binary number.
+        fn deserialize_date<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            if deserializer.is_human_readable() {
+                deserializer.deserialize_any(DateVisitor(PhantomData))
+            } else {
+                date_from_parts(Self::Parts::deserialize(deserializer)?)
+            }
         }
     }
 
-    struct DateVisitor;
-
-    impl Visitor<'_> for DateVisitor {
-        type Value = Date;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a date")
+    impl SerdeDate for Date {
+        const EXPECTING: &'static str = "a date";
+        type Parts = (i16, u8, u8);
+        #[inline]
+        fn parts(&self) -> Self::Parts {
+            (self.year(), self.month(), self.day())
         }
-
-        fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
+        #[inline]
+        fn from_parts((year, month, day): Self::Parts) -> Option<Self> {
+            Date::from_ymd_opt(year, month, day)
+        }
+        #[inline]
+        fn parse_game(s: &str) -> Option<Self> {
+            Date::parse(s).ok()
+        }
+        fn parse_iso(s: &str) -> Option<Self> {
+            Date::parse_iso_8601(s).ok()
+        }
+        #[inline]
+        fn from_binary(v: i32) -> Option<Self> {
             Date::from_binary(v)
-                .ok_or_else(|| de::Error::custom(format!("invalid binary date: {}", v)))
-        }
-
-        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            Date::parse(v).map_err(|_e| de::Error::custom(format!("invalid date: {}", v)))
-        }
-
-        fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_str(v.as_str())
         }
     }
 
-    impl<'de> Deserialize<'de> for Date {
-        fn deserialize<D>(deserializer: D) -> Result<Date, D::Error>
-        where
-            D: Deserializer<'de>,
-        {
-            deserializer.deserialize_any(DateVisitor)
+    impl SerdeDate for DateHour {
+        const EXPECTING: &'static str = "a date with an hour";
+        type Parts = (i16, u8, u8, u8);
+        #[inline]
+        fn parts(&self) -> Self::Parts {
+            (self.year(), self.month(), self.day(), self.hour())
         }
-    }
-
-    impl Serialize for DateHour {
-        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-        where
-            S: Serializer,
-        {
-            serializer.serialize_str(self.iso_8601().to_string().as_str())
+        #[inline]
+        fn from_parts((year, month, day, hour): Self::Parts) -> Option<Self> {
+            DateHour::from_ymdh_opt(year, month, day, hour)
         }
-    }
-
-    struct DateHourVisitor;
-
-    impl Visitor<'_> for DateHourVisitor {
-        type Value = DateHour;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a date hour")
+        #[inline]
+        fn parse_game(s: &str) -> Option<Self> {
+            DateHour::parse(s).ok()
         }
-
-        fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
+        fn parse_iso(s: &str) -> Option<Self> {
+            DateHour::parse_iso_8601(s).ok()
+        }
+        #[inline]
+        fn from_binary(v: i32) -> Option<Self> {
             DateHour::from_binary(v)
-                .ok_or_else(|| de::Error::custom(format!("invalid binary date hour: {}", v)))
-        }
-
-        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            DateHour::parse(v).map_err(|_e| de::Error::custom(format!("invalid date hour: {}", v)))
-        }
-
-        fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_str(v.as_str())
         }
     }
 
-    impl<'de> Deserialize<'de> for DateHour {
-        fn deserialize<D>(deserializer: D) -> Result<DateHour, D::Error>
-        where
-            D: Deserializer<'de>,
-        {
-            deserializer.deserialize_any(DateHourVisitor)
+    impl SerdeDate for UniformDate {
+        const EXPECTING: &'static str = "a uniform date";
+        type Parts = (i16, u8, u8);
+        #[inline]
+        fn parts(&self) -> Self::Parts {
+            (self.year(), self.month(), self.day())
+        }
+        #[inline]
+        fn from_parts((year, month, day): Self::Parts) -> Option<Self> {
+            UniformDate::from_ymd_opt(year, month, day)
+        }
+        #[inline]
+        fn parse_game(s: &str) -> Option<Self> {
+            UniformDate::parse(s).ok()
+        }
+        fn parse_iso(s: &str) -> Option<Self> {
+            UniformDate::parse_iso_8601(s).ok()
         }
     }
 
-    struct UniformDateVisitor;
+    fn date_from_parts<T: SerdeDate, E: de::Error>(parts: T::Parts) -> Result<T, E> {
+        T::from_parts(parts)
+            .ok_or_else(|| E::custom(format_args!("invalid {}: {:?}", T::EXPECTING, parts)))
+    }
 
-    impl Visitor<'_> for UniformDateVisitor {
-        type Value = UniformDate;
+    /// Out of line, so that the game text parse, which save files need,
+    /// stays inlined into `visit_str`.
+    #[cold]
+    #[inline(never)]
+    fn parse_iso_or_fail<T: SerdeDate, E: de::Error>(v: &str) -> Result<T, E> {
+        T::parse_iso(v)
+            .ok_or_else(|| E::invalid_value(Unexpected::Str(v), &DateVisitor::<T>(PhantomData)))
+    }
+
+    struct DateVisitor<T>(PhantomData<T>);
+
+    impl<'de, T: SerdeDate> Visitor<'de> for DateVisitor<T> {
+        type Value = T;
 
         fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a uniform date")
+            formatter.write_str(T::EXPECTING)
         }
 
-        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            UniformDate::parse(v)
-                .map_err(|_e| de::Error::custom(format!("invalid uniform date: {}", v)))
+        fn visit_i32<E: de::Error>(self, v: i32) -> Result<T, E> {
+            T::from_binary(v).ok_or_else(|| E::invalid_value(Unexpected::Signed(v.into()), &self))
         }
 
-        fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-        where
-            E: de::Error,
-        {
-            self.visit_str(v.as_str())
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<T, E> {
+            match T::parse_game(v) {
+                Some(date) => Ok(date),
+                None => parse_iso_or_fail(v),
+            }
+        }
+
+        /// The parts tuple can still arrive here from a format that isn't
+        /// human readable: serde buffers flattened fields and untagged or
+        /// internally tagged enums, and the buffer says it is.
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<T, A::Error> {
+            date_from_parts(T::Parts::deserialize(SeqAccessDeserializer::new(seq))?)
         }
     }
 
-    impl<'de> Deserialize<'de> for UniformDate {
-        fn deserialize<D>(deserializer: D) -> Result<UniformDate, D::Error>
-        where
-            D: Deserializer<'de>,
-        {
-            deserializer.deserialize_any(UniformDateVisitor)
+    macro_rules! serde_date {
+        ($($ty:ty),+) => {$(
+            impl Serialize for $ty {
+                fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                    self.serialize_date(serializer)
+                }
+            }
+
+            impl<'de> Deserialize<'de> for $ty {
+                fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                    Self::deserialize_date(deserializer)
+                }
+            }
+        )+};
+    }
+
+    serde_date!(Date, DateHour, UniformDate);
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use quickcheck_macros::quickcheck;
+        use serde::de::Error as _;
+        use serde::de::value::{Error, SeqDeserializer, StrDeserializer};
+
+        /// Reads text the way a human-readable format such as JSON hands it over.
+        fn read<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, Error> {
+            T::deserialize(StrDeserializer::new(text))
+        }
+
+        /// Stands in for a format such as postcard, which can't describe its
+        /// own values and so refuses `deserialize_any`.
+        struct Compact<D>(D);
+
+        impl<'de, D: Deserializer<'de>> Deserializer<'de> for Compact<D> {
+            type Error = D::Error;
+
+            fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, D::Error> {
+                Err(D::Error::custom("deserialize_any"))
+            }
+
+            fn deserialize_tuple<V: Visitor<'de>>(
+                self,
+                len: usize,
+                v: V,
+            ) -> Result<V::Value, D::Error> {
+                self.0.deserialize_tuple(len, v)
+            }
+
+            fn is_human_readable(&self) -> bool {
+                false
+            }
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+                bytes byte_buf option unit unit_struct newtype_struct seq tuple_struct
+                map struct enum identifier ignored_any
+            }
+        }
+
+        fn read_parts<T: for<'de> Deserialize<'de>>(parts: &[i32]) -> Result<T, Error> {
+            T::deserialize(Compact(SeqDeserializer::new(parts.iter().copied())))
+        }
+
+        #[quickcheck]
+        fn every_date_round_trips(year: i16, month: u8, day: u8, hour: u8) -> bool {
+            let (month, day, hour) = (month % 13, day % 32, hour % 25);
+            let ymd = [year.into(), month.into(), day.into()];
+            Date::from_ymd_opt(year, month, day).is_none_or(|date| {
+                read(&date.iso_8601().to_string()) == Ok(date) && read_parts(&ymd) == Ok(date)
+            }) && DateHour::from_ymdh_opt(year, month, day, hour).is_none_or(|date| {
+                read(&date.iso_8601().to_string()) == Ok(date)
+                    && read_parts(&[year.into(), month.into(), day.into(), hour.into()]) == Ok(date)
+            }) && UniformDate::from_ymd_opt(year, month, day).is_none_or(|date| {
+                read(&date.iso_8601().to_string()) == Ok(date) && read_parts(&ymd) == Ok(date)
+            })
+        }
+
+        #[test]
+        fn reads_game_text() {
+            assert_eq!(read("1444.11.11"), Ok(Date::from_ymd(1444, 11, 11)));
+            assert_eq!(read("1936.1.1.24"), Ok(DateHour::from_ymdh(1936, 1, 1, 24)));
+            assert_eq!(read("2200.02.30"), Ok(UniformDate::from_ymd(2200, 2, 30)));
+        }
+
+        /// See `DateVisitor::visit_seq`.
+        #[test]
+        fn reads_buffered_parts() {
+            let parts = SeqDeserializer::<_, Error>::new([1444, 11, 11].into_iter());
+            assert_eq!(Date::deserialize(parts), Ok(Date::from_ymd(1444, 11, 11)));
         }
     }
 }
@@ -1733,6 +1954,18 @@ mod tests {
         assert!(Date::from_binary(-1).is_none());
         assert!(DateHour::from_binary(-1).is_none());
         assert!(Date::from_binary(-24).is_none());
+    }
+
+    #[rstest]
+    #[case("1444-1-11")]
+    #[case("1444-11-11T00")]
+    #[case("1444-02-29")]
+    #[case("1444-11-11 ")]
+    #[case("40000-01-01")]
+    #[case("-01-01")]
+    #[case("--1-01-01")]
+    fn test_date_iso_rejects(#[case] text: &str) {
+        assert_eq!(Date::parse_iso_8601(text), Err(DateError));
     }
 
     #[test]
