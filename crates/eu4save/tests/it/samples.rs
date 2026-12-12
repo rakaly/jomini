@@ -30,6 +30,31 @@ fn test_eu4_text() -> Result<(), Box<dyn Error>> {
     assert!(council.regent);
     assert_eq!(council.regency, None);
 
+    let (_, papacy) = save
+        .game
+        .countries
+        .iter()
+        .find(|(tag, _)| tag.as_str() == "PAP")
+        .unwrap();
+    let capitals: Vec<_> = papacy
+        .history
+        .events
+        .iter()
+        .filter_map(|(date, event)| match event {
+            CountryEvent::Capital(id) => Some((*date, *id)),
+            _ => None,
+        })
+        .collect();
+    let rome = ProvinceId::new(118);
+    let expected = [
+        ("1408.1.1", ProvinceId::new(114)),
+        ("1414.8.6", rome),
+        ("1444.11.11", ProvinceId::new(119)),
+        ("1444.11.12", rome),
+    ];
+    let expected = expected.map(|(date, id)| (Eu4Date::parse(date).unwrap(), id));
+    assert_eq!(capitals, expected);
+
     let query = Query::from_save(save);
     let province_owners = query.province_owners();
     let nation_events = query.nation_events(&province_owners);
