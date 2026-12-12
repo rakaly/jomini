@@ -2,7 +2,7 @@ use arena_serde::ArenaDeserialize;
 use jomini::common::{DateError, DateFormat, PdsDate, PdsDateFormatter, RawDate};
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
-    de::{self, Visitor},
+    de::{self, SeqAccess, Unexpected, Visitor, value::SeqAccessDeserializer},
 };
 use std::fmt::{self, Debug};
 
@@ -97,9 +97,41 @@ impl Eu5Date {
         Self::from_raw(date).ok_or(DateError)
     }
 
+    /// Parses the ISO 8601 form that [`PdsDate::iso_8601`] writes, with the
+    /// in-game hour from `T08` to `T19`. The ISO form can't show the odd
+    /// hours of the game format, which the game doesn't write: the date
+    /// read back from one has the even hour below it.
+    ///
+    /// ```
+    /// use eu5save::Eu5Date;
+    /// use jomini::common::PdsDate;
+    ///
+    /// let date = Eu5Date::parse_iso_8601("1444-11-11T09").unwrap();
+    /// assert_eq!(date, Eu5Date::parse("1444.11.11.2").unwrap());
+    /// assert!(Eu5Date::parse_iso_8601("1444-11-11T07").is_err());
+    /// assert!(Eu5Date::parse_iso_8601("1444-11-11").is_err());
+    /// ```
+    pub fn parse_iso_8601<T: AsRef<[u8]>>(s: T) -> Result<Self, DateError> {
+        let iso = RawDate::parse_iso_8601(s)?;
+        // A raw date stores the ISO hour plus one, so 08:00 is 9.
+        let hour = iso.hour().checked_sub(9).filter(|&hour| hour <= 11);
+        hour.and_then(|hour| RawDate::from_ymdh_opt(iso.year(), iso.month(), iso.day(), hour * 2))
+            .and_then(Self::from_raw)
+            .ok_or(DateError)
+    }
+
     #[inline]
     pub fn from_binary(s: i32) -> Option<Self> {
         RawDate::from_binary(s).and_then(Self::from_raw)
+    }
+
+    /// The date from the parts that binary serde formats hold: the year,
+    /// month, day, and hour as the save writes them.
+    fn from_parts<E: de::Error>(parts: (i16, u8, u8, u8)) -> Result<Self, E> {
+        let (year, month, day, hour) = parts;
+        RawDate::from_ymdh_opt(year, month, day, hour)
+            .and_then(Self::from_raw)
+            .ok_or_else(|| E::custom(format_args!("invalid date: {parts:?}")))
     }
 
     #[inline]
@@ -239,53 +271,54 @@ impl PdsDate for Eu5Date {
     }
 }
 
+/// Human-readable formats such as JSON get the ISO 8601 string, and read it,
+/// the game's text, or the game's binary number back. Other formats such as
+/// postcard get the year, month, day, and hour as the save writes them.
 impl Serialize for Eu5Date {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(self.iso_8601().to_string().as_str())
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            serializer.collect_str(&self.iso_8601())
+        } else {
+            let raw = self.raw;
+            (raw.year(), raw.month(), raw.day(), raw.hour()).serialize(serializer)
+        }
     }
 }
 
 struct DateVisitor;
 
-impl Visitor<'_> for DateVisitor {
+impl<'de> Visitor<'de> for DateVisitor {
     type Value = Eu5Date;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str("a date")
     }
 
-    fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-    where
-        E: de::Error,
-    {
-        Eu5Date::from_binary(v)
-            .ok_or_else(|| de::Error::custom(format!("invalid binary date: {v}")))
+    fn visit_i32<E: de::Error>(self, v: i32) -> Result<Self::Value, E> {
+        Eu5Date::from_binary(v).ok_or_else(|| E::invalid_value(Unexpected::Signed(v.into()), &self))
     }
 
-    fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-    where
-        E: de::Error,
-    {
-        Eu5Date::parse(v.as_bytes()).map_err(|_| de::Error::custom(format!("invalid date: {v}")))
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Eu5Date::parse(v)
+            .or_else(|_| Eu5Date::parse_iso_8601(v))
+            .map_err(|_| E::invalid_value(Unexpected::Str(v), &self))
     }
 
-    fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-    where
-        E: de::Error,
-    {
-        self.visit_str(v.as_str())
+    /// The parts tuple can still arrive here from a format that isn't human
+    /// readable: serde buffers flattened fields and untagged or internally
+    /// tagged enums, and the buffer says it is.
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        Eu5Date::from_parts(Deserialize::deserialize(SeqAccessDeserializer::new(seq))?)
     }
 }
 
 impl<'de> Deserialize<'de> for Eu5Date {
-    fn deserialize<D>(deserializer: D) -> Result<Eu5Date, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        deserializer.deserialize_any(DateVisitor)
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            deserializer.deserialize_any(DateVisitor)
+        } else {
+            Eu5Date::from_parts(Deserialize::deserialize(deserializer)?)
+        }
     }
 }
 
@@ -357,5 +390,48 @@ mod tests {
 
         let invalid = RawDate::from_ymdh(1646, 7, 3, 24);
         assert!(Eu5Date::from_raw(invalid).is_none());
+
+        let odd = Eu5Date::parse("1444.11.11.3").unwrap();
+        assert_eq!(odd.game_fmt().to_string(), "1444.11.11.3");
+    }
+
+    #[test]
+    fn test_serde_round_trips() {
+        // Serde buffers the fields of an internally tagged enum,
+        // which hides whether the format is human readable.
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[serde(tag = "kind")]
+        enum Tagged {
+            Event { date: Eu5Date },
+        }
+
+        for year in [i16::MIN, -58, 1337, i16::MAX] {
+            for hour in (0..=22).step_by(2) {
+                let raw = RawDate::from_ymdh(year, 12, 31, hour);
+                let date = Eu5Date::from_raw(raw).unwrap();
+                let json = serde_json::to_string(&date).unwrap();
+                assert_eq!(serde_json::from_str::<Eu5Date>(&json).unwrap(), date);
+                let bytes = postcard::to_allocvec(&date).unwrap();
+                assert_eq!(postcard::from_bytes::<Eu5Date>(&bytes).unwrap(), date);
+                let mut cbor = Vec::new();
+                ciborium::into_writer(&Tagged::Event { date }, &mut cbor).unwrap();
+                let tagged: Tagged = ciborium::from_reader(cbor.as_slice()).unwrap();
+                assert_eq!(tagged, Tagged::Event { date });
+            }
+        }
+    }
+
+    #[test]
+    fn test_serde_forms() {
+        let date = Eu5Date::parse("1444.11.11.22").unwrap();
+        assert_eq!(serde_json::to_string(&date).unwrap(), r#""1444-11-11T19""#);
+        assert_eq!(
+            postcard::to_allocvec(&date).unwrap(),
+            [0xc8, 0x16, 11, 11, 22]
+        );
+        assert_eq!(
+            serde_json::from_str::<Eu5Date>(r#""1444.11.11.22""#).unwrap(),
+            date
+        );
     }
 }

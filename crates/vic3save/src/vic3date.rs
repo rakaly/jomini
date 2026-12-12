@@ -1,6 +1,9 @@
 pub use jomini::common::PdsDate;
 use jomini::common::{Date, DateError, DateFormat, PdsDateFormatter, RawDate};
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de, de::Visitor};
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer,
+    de::{self, SeqAccess, Unexpected, Visitor, value::SeqAccessDeserializer},
+};
 use std::fmt;
 use std::str::FromStr;
 
@@ -59,6 +62,30 @@ impl Vic3Date {
     pub fn parse<T: AsRef<[u8]>>(s: T) -> Result<Self, DateError> {
         let date = RawDate::parse(s)?;
         Self::from_raw(date).ok_or(DateError)
+    }
+
+    /// Parses the ISO 8601 form that [`PdsDate::iso_8601`] writes, which
+    /// always has an hour.
+    ///
+    /// ```
+    /// use vic3save::Vic3Date;
+    /// let date = Vic3Date::parse_iso_8601("1836-02-03T06").unwrap();
+    /// assert_eq!(date, Vic3Date::from_ymdh(1836, 2, 3, 6));
+    /// assert!(Vic3Date::parse_iso_8601("1836-02-03T07").is_err());
+    /// assert!(Vic3Date::parse_iso_8601("1836-02-03").is_err());
+    /// ```
+    pub fn parse_iso_8601<T: AsRef<[u8]>>(s: T) -> Result<Self, DateError> {
+        let iso = RawDate::parse_iso_8601(s)?;
+        // A raw date stores the ISO hour plus one, and zero when there is none.
+        let hour = iso.hour().checked_sub(1).ok_or(DateError)?;
+        Self::from_ymdh_opt(iso.year(), iso.month(), iso.day(), hour).ok_or(DateError)
+    }
+
+    /// The date from the parts that binary serde formats hold.
+    fn from_parts<E: de::Error>(parts: (i16, u8, u8, u8)) -> Result<Self, E> {
+        let (year, month, day, hour) = parts;
+        Self::from_ymdh_opt(year, month, day, hour)
+            .ok_or_else(|| E::custom(format_args!("invalid date: {parts:?}")))
     }
 
     /// Decodes a date from a number that had been parsed from binary data
@@ -181,53 +208,54 @@ impl FromStr for Vic3Date {
     }
 }
 
+/// Human-readable formats such as JSON get the ISO 8601 string, and read it,
+/// the game's text, or the game's binary number back. Other formats such as
+/// postcard get the year, month, day, and hour.
 impl Serialize for Vic3Date {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(self.iso_8601().to_string().as_str())
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            serializer.collect_str(&self.iso_8601())
+        } else {
+            (self.year(), self.month(), self.day(), self.hour()).serialize(serializer)
+        }
     }
 }
 
 struct DateVisitor;
 
-impl Visitor<'_> for DateVisitor {
+impl<'de> Visitor<'de> for DateVisitor {
     type Value = Vic3Date;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str("a date")
     }
 
-    fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-    where
-        E: de::Error,
-    {
+    fn visit_i32<E: de::Error>(self, v: i32) -> Result<Self::Value, E> {
         Vic3Date::from_binary(v)
-            .ok_or_else(|| de::Error::custom(format!("invalid binary date: {}", v)))
+            .ok_or_else(|| E::invalid_value(Unexpected::Signed(v.into()), &self))
     }
 
-    fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-    where
-        E: de::Error,
-    {
-        Vic3Date::parse(v).map_err(|_e| de::Error::custom(format!("invalid date: {}", v)))
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Vic3Date::parse(v)
+            .or_else(|_| Vic3Date::parse_iso_8601(v))
+            .map_err(|_| E::invalid_value(Unexpected::Str(v), &self))
     }
 
-    fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-    where
-        E: de::Error,
-    {
-        self.visit_str(v.as_str())
+    /// The parts tuple can still arrive here from a format that isn't human
+    /// readable: serde buffers flattened fields and untagged or internally
+    /// tagged enums, and the buffer says it is.
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        Vic3Date::from_parts(Deserialize::deserialize(SeqAccessDeserializer::new(seq))?)
     }
 }
 
 impl<'de> Deserialize<'de> for Vic3Date {
-    fn deserialize<D>(deserializer: D) -> Result<Vic3Date, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        deserializer.deserialize_any(DateVisitor)
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            deserializer.deserialize_any(DateVisitor)
+        } else {
+            Vic3Date::from_parts(Deserialize::deserialize(deserializer)?)
+        }
     }
 }
 
@@ -264,5 +292,41 @@ mod tests {
         assert_eq!(base.days_until(&Vic3Date::from_ymdh(1837, 6, 26, 0)), 1);
         assert_eq!(base.days_until(&Vic3Date::from_ymdh(1838, 6, 25, 0)), 365);
         assert_eq!(base.days_until(&base), 0);
+    }
+
+    #[test]
+    fn test_serde_round_trips() {
+        // Serde buffers the fields of an internally tagged enum,
+        // which hides whether the format is human readable.
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[serde(tag = "kind")]
+        enum Tagged {
+            Event { date: Vic3Date },
+        }
+
+        for year in [i16::MIN, -58, 1836, i16::MAX] {
+            for hour in [0, 6, 12, 18] {
+                let date = Vic3Date::from_ymdh(year, 12, 31, hour);
+                let json = serde_json::to_string(&date).unwrap();
+                assert_eq!(serde_json::from_str::<Vic3Date>(&json).unwrap(), date);
+                let bytes = postcard::to_allocvec(&date).unwrap();
+                assert_eq!(postcard::from_bytes::<Vic3Date>(&bytes).unwrap(), date);
+                let mut cbor = Vec::new();
+                ciborium::into_writer(&Tagged::Event { date }, &mut cbor).unwrap();
+                let tagged: Tagged = ciborium::from_reader(cbor.as_slice()).unwrap();
+                assert_eq!(tagged, Tagged::Event { date });
+            }
+        }
+    }
+
+    #[test]
+    fn test_serde_forms() {
+        let date = Vic3Date::from_ymdh(1836, 1, 1, 6);
+        assert_eq!(serde_json::to_string(&date).unwrap(), r#""1836-01-01T06""#);
+        assert_eq!(postcard::to_allocvec(&date).unwrap(), [0xd8, 0x1c, 1, 1, 6]);
+        assert_eq!(
+            serde_json::from_str::<Vic3Date>(r#""1836.1.1.6""#).unwrap(),
+            date
+        );
     }
 }
