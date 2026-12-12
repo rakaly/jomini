@@ -1,3 +1,7 @@
+## v0.39.2 - 2026-12-12
+
+- Round-trip dates with serde and iso-8601 parsing [#374](https://github.com/rakaly/jomini/pull/374)
+
 ## v0.39.1 - 2026-12-11
 
 - ~10% improvement in text and binary parsing performance. [#364](https://github.com/rakaly/jomini/pull/364) [#365](https://github.com/rakaly/jomini/pull/365)
