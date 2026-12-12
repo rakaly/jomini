@@ -15,7 +15,7 @@ pub struct TagData {
 }
 
 #[derive(Debug, Default)]
-struct TagHistory {
+struct TagTimeline {
     initial: Option<NationEvents>,
     timeline: Vec<(Eu4Date, NationEvents)>,
 }
@@ -30,12 +30,12 @@ struct TagHistory {
 /// under the current GBR tag.
 #[derive(Debug)]
 pub struct TagResolver {
-    switches: HashMap<CountryTag, TagHistory>,
+    switches: HashMap<CountryTag, TagTimeline>,
 }
 
 impl TagResolver {
     pub fn create(nation_events: &[NationEvents]) -> Self {
-        let mut changes: HashMap<_, TagHistory> = HashMap::new();
+        let mut changes: HashMap<_, TagTimeline> = HashMap::new();
         for nation in nation_events {
             let initial = changes.entry(nation.initial).or_default();
             initial.initial = Some(nation.clone());

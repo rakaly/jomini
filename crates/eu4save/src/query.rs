@@ -1,9 +1,9 @@
 use crate::{
     models::{
-        Country, CountryEvent, Eu4Save, LedgerData, LedgerDatum, Province, ProvinceEvent,
-        ProvinceEventValue, WarEvent,
+        Country, Eu4Save, LedgerData, LedgerDatum, Province, ProvinceEvent, ProvinceEventValue,
+        WarEvent,
     },
-    ProvinceId, TagResolver,
+    ProvinceId, TagHistory, TagResolver,
 };
 use crate::{CountryTag, Eu4Date, PdsDate};
 use serde::{Deserialize, Serialize};
@@ -307,6 +307,13 @@ pub struct SaveCountry<'a> {
     pub id: usize,
     pub tag: CountryTag,
     pub country: &'a Country,
+}
+
+impl<'a> SaveCountry<'a> {
+    /// The tags the country held over time.
+    pub fn tag_history(&self) -> TagHistory<'a> {
+        TagHistory::new(self.tag, self.country)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1188,73 +1195,21 @@ impl Query {
 }
 
 fn nation_events(save: &Eu4Save, province_owners: &ProvinceOwners) -> Vec<NationEvents> {
-    struct CountryTagSwitchFrom {
-        date: Eu4Date,
-        from: CountryTag,
-    }
-
-    #[derive(Debug, PartialEq, Clone, Serialize)]
-    struct CountryTagSwitch {
-        date: Eu4Date,
-        from: CountryTag,
-        to: CountryTag,
-        stored: CountryTag,
-    }
-
-    let mut nation_events = HashMap::with_capacity(save.game.countries.len());
+    let mut nation_events: HashMap<CountryTag, Vec<NationEvent>> =
+        HashMap::with_capacity(save.game.countries.len());
     let mut all_switches = Vec::with_capacity(save.game.countries.len());
     let mut initial_to_stored = HashMap::with_capacity(save.game.countries.len());
-    for (tag, country) in &save.game.countries {
-        let tag = *tag;
-        let mut country_tag_switches = Vec::new();
-
-        for (date, event) in &country.history.events {
-            if let CountryEvent::ChangedTagFrom(from) = *event {
-                country_tag_switches.push(CountryTagSwitchFrom { date: *date, from });
-            }
-        }
-
-        let initial_tag = country_tag_switches
-            .first()
-            .map(|x| x.from)
-            .or_else(|| country.previous_country_tags.first().cloned())
-            .unwrap_or(tag);
-
-        let latest = country
-            .previous_country_tags
-            .get(country_tag_switches.len())
-            .cloned()
-            .unwrap_or(tag);
-
-        let tos = country_tag_switches
-            .iter()
-            .map(|x| x.from)
-            .skip(1)
-            .chain(std::iter::once(latest));
-
-        let switches = country_tag_switches
-            .iter()
-            .zip(tos)
-            .map(|(from, to)| CountryTagSwitch {
-                date: from.date,
-                stored: tag,
-                from: from.from,
-                to,
-            })
-            .collect::<Vec<_>>();
-
-        all_switches.extend(switches.clone());
-
-        if !switches.is_empty() || tag != latest || latest != initial_tag {
-            let sws = nation_events.entry(tag).or_insert_with(Vec::new);
-            let a = switches.iter().map(|x| NationEvent {
-                date: x.date,
-                kind: NationEventKind::TagSwitch(x.to),
+    for history in save.game.countries.iter().map(TagHistory::from) {
+        let tag = history.stored();
+        for switch in history.switches() {
+            all_switches.push((switch, tag));
+            nation_events.entry(tag).or_default().push(NationEvent {
+                date: switch.date,
+                kind: NationEventKind::TagSwitch(switch.to),
             });
-            sws.extend(a);
         }
 
-        initial_to_stored.insert(initial_tag, tag);
+        initial_to_stored.insert(history.initial(), tag);
     }
 
     let mut counts: HashMap<CountryTag, i32> = HashMap::with_capacity(save.game.countries.len());
@@ -1269,18 +1224,21 @@ fn nation_events(save: &Eu4Save, province_owners: &ProvinceOwners) -> Vec<Nation
     }
 
     let mut tag_dater: HashMap<_, Vec<_>> = HashMap::new();
-    for x in all_switches {
-        tag_dater.entry(x.from).or_insert_with(Vec::new).push(x);
+    for (switch, stored) in all_switches {
+        tag_dater
+            .entry(switch.from)
+            .or_default()
+            .push((switch.date, stored));
     }
     for x in tag_dater.values_mut() {
-        x.sort_by_key(|x| x.date);
+        x.sort_by_key(|(date, _)| *date);
     }
 
     for change in &province_owners.changes {
         let store = tag_dater
             .get(&change.to)
-            .and_then(|x| x.iter().find(|x| x.date >= change.date))
-            .map(|x| x.stored)
+            .and_then(|x| x.iter().find(|(date, _)| *date >= change.date))
+            .map(|(_, stored)| *stored)
             .unwrap_or(change.to);
 
         let prov_id = usize::from(change.province.as_u16());
@@ -1291,13 +1249,10 @@ fn nation_events(save: &Eu4Save, province_owners: &ProvinceOwners) -> Vec<Nation
                 // on any input so we bottom it out at zero.
                 *count = std::cmp::max(0, *count - 1);
                 if *count == 0 {
-                    nation_events
-                        .entry(old)
-                        .or_insert_with(Vec::new)
-                        .push(NationEvent {
-                            date: change.date,
-                            kind: NationEventKind::Annexed,
-                        })
+                    nation_events.entry(old).or_default().push(NationEvent {
+                        date: change.date,
+                        kind: NationEventKind::Annexed,
+                    })
                 }
             } else {
                 debug_assert!(false, "tag of {} is not counted for", old);
@@ -1306,13 +1261,10 @@ fn nation_events(save: &Eu4Save, province_owners: &ProvinceOwners) -> Vec<Nation
 
         let new_count = counts.entry(store).or_insert(0);
         if *new_count == 0 && change.date > save.game.start_date {
-            nation_events
-                .entry(store)
-                .or_insert_with(Vec::new)
-                .push(NationEvent {
-                    date: change.date,
-                    kind: NationEventKind::Appeared,
-                })
+            nation_events.entry(store).or_default().push(NationEvent {
+                date: change.date,
+                kind: NationEventKind::Appeared,
+            })
         }
         *new_count += 1;
     }
