@@ -1100,7 +1100,7 @@ pub enum CountryEvent {
     MonarchConsort(Monarch),
     Queen(Monarch),
     Union(u32),
-    Capital(u32),
+    Capital(ProvinceId),
     ChangedCountryNameFrom(String),
     ChangedCountryAdjectiveFrom(String),
     ChangedCountryMapColorFrom(
