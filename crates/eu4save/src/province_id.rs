@@ -1,4 +1,4 @@
-use serde::{de, Deserialize, Deserializer, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use std::{fmt, num::TryFromIntError};
 
 /// A province numerical identifier
@@ -16,7 +16,7 @@ use std::{fmt, num::TryFromIntError};
 /// A save keys its provinces by their negated identifier (`-1={ ... }`), so
 /// deserialization accepts both signs and errors when the identifier exceeds
 /// [`u16::MAX`].
-#[derive(Debug, Copy, Clone, Serialize, Hash, Eq, PartialEq, Default, PartialOrd, Ord)]
+#[derive(Debug, Copy, Clone, Hash, Eq, PartialEq, Default, PartialOrd, Ord)]
 pub struct ProvinceId(u16);
 
 impl ProvinceId {
@@ -54,6 +54,17 @@ impl TryFrom<i32> for ProvinceId {
     #[inline]
     fn try_from(x: i32) -> Result<Self, Self::Error> {
         u16::try_from(x).map(ProvinceId)
+    }
+}
+
+/// Serialized as the same `i32` that deserialization reads, so non
+/// self-describing formats round trip
+impl Serialize for ProvinceId {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_i32(i32::from(self.0))
     }
 }
 
