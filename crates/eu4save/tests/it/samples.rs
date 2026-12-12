@@ -518,7 +518,7 @@ fn test_eu4_modifier_sources() -> Result<(), Box<dyn Error>> {
             .unwrap()
             .1
     };
-    let province = |id: i32| game.provinces.get(&ProvinceId::from(id)).unwrap();
+    let province = |id: u16| game.provinces.get(&ProvinceId::from(id)).unwrap();
 
     let tre = country("TRE");
     let hired: Vec<_> = tre.advisors.iter().map(|x| x.id).collect();
