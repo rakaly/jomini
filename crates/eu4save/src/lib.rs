@@ -72,6 +72,7 @@ pub mod models;
 mod province_id;
 /// Ergonomic module for querying info from a save file
 pub mod query;
+mod tag_history;
 mod tag_resolver;
 
 pub use country_tag::*;
@@ -83,4 +84,5 @@ pub use file::Eu4File;
 pub use jomini::binary::{BasicTokenResolver, FailedResolveStrategy};
 pub use melt::*;
 pub use province_id::*;
+pub use tag_history::*;
 pub use tag_resolver::*;
