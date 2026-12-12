@@ -114,8 +114,12 @@ impl Eu5Date {
     pub fn parse_iso_8601<T: AsRef<[u8]>>(s: T) -> Result<Self, DateError> {
         let iso = RawDate::parse_iso_8601(s)?;
         // A raw date stores the ISO hour plus one, so 08:00 is 9.
-        let hour = iso.hour().checked_sub(9).filter(|&hour| hour <= 11);
-        hour.and_then(|hour| RawDate::from_ymdh_opt(iso.year(), iso.month(), iso.day(), hour * 2))
+        let hour = iso
+            .hour()
+            .checked_sub(9)
+            .filter(|&hour| hour <= 11)
+            .ok_or(DateError)?;
+        RawDate::from_ymdh_opt(iso.year(), iso.month(), iso.day(), hour * 2)
             .and_then(Self::from_raw)
             .ok_or(DateError)
     }
@@ -282,6 +286,14 @@ impl Serialize for Eu5Date {
     }
 }
 
+/// Out of line, so that the game text parse, which save files need, stays
+/// inlined into `visit_str`.
+#[cold]
+#[inline(never)]
+fn parse_iso_or_fail<E: de::Error>(v: &str) -> Result<Eu5Date, E> {
+    Eu5Date::parse_iso_8601(v).map_err(|_| E::invalid_value(Unexpected::Str(v), &DateVisitor))
+}
+
 struct DateVisitor;
 
 impl<'de> Visitor<'de> for DateVisitor {
@@ -296,9 +308,10 @@ impl<'de> Visitor<'de> for DateVisitor {
     }
 
     fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-        Eu5Date::parse(v)
-            .or_else(|_| Eu5Date::parse_iso_8601(v))
-            .map_err(|_| E::invalid_value(Unexpected::Str(v), &self))
+        match Eu5Date::parse(v) {
+            Ok(date) => Ok(date),
+            Err(_) => parse_iso_or_fail(v),
+        }
     }
 
     /// The parts tuple can still arrive here from a format that isn't human
@@ -418,9 +431,7 @@ mod tests {
         );
         let text = StrDeserializer::<Error>::new("1444.11.11.22");
         assert_eq!(Eu5Date::deserialize(text), Ok(date));
-        // Serde buffers flattened fields and untagged or internally tagged
-        // enums, and the buffer says it is human readable, so a binary
-        // format's parts arrive as a sequence.
+        // See `DateVisitor::visit_seq`.
         let parts = SeqDeserializer::<_, Error>::new([1444, 11, 11, 22].into_iter());
         assert_eq!(Eu5Date::deserialize(parts), Ok(date));
     }

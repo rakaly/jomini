@@ -218,6 +218,14 @@ impl Serialize for Vic3Date {
     }
 }
 
+/// Out of line, so that the game text parse, which save files need, stays
+/// inlined into `visit_str`.
+#[cold]
+#[inline(never)]
+fn parse_iso_or_fail<E: de::Error>(v: &str) -> Result<Vic3Date, E> {
+    Vic3Date::parse_iso_8601(v).map_err(|_| E::invalid_value(Unexpected::Str(v), &DateVisitor))
+}
+
 struct DateVisitor;
 
 impl<'de> Visitor<'de> for DateVisitor {
@@ -233,9 +241,10 @@ impl<'de> Visitor<'de> for DateVisitor {
     }
 
     fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-        Vic3Date::parse(v)
-            .or_else(|_| Vic3Date::parse_iso_8601(v))
-            .map_err(|_| E::invalid_value(Unexpected::Str(v), &self))
+        match Vic3Date::parse(v) {
+            Ok(date) => Ok(date),
+            Err(_) => parse_iso_or_fail(v),
+        }
     }
 
     /// The parts tuple can still arrive here from a format that isn't human
@@ -315,9 +324,7 @@ mod tests {
         assert_eq!(postcard::to_allocvec(&date).unwrap(), [0xd8, 0x1c, 1, 1, 6]);
         let text = StrDeserializer::<Error>::new("1836.1.1.6");
         assert_eq!(Vic3Date::deserialize(text), Ok(date));
-        // Serde buffers flattened fields and untagged or internally tagged
-        // enums, and the buffer says it is human readable, so a binary
-        // format's parts arrive as a sequence.
+        // See `DateVisitor::visit_seq`.
         let parts = SeqDeserializer::<_, Error>::new([1836, 1, 1, 6].into_iter());
         assert_eq!(Vic3Date::deserialize(parts), Ok(date));
     }
