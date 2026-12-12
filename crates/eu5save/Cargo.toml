@@ -29,5 +29,4 @@ wasm-bindgen = { workspace = true, optional = true }
 [dev-dependencies]
 pdx-fixtures = { workspace = true }
 highway = { workspace = true }
-postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 rstest = "0.26.1"

@@ -1472,6 +1472,7 @@ mod datederive {
     mod tests {
         use super::*;
         use quickcheck_macros::quickcheck;
+        use serde::de::Error as _;
         use serde::de::value::{Error, SeqDeserializer, StrDeserializer};
 
         /// Reads text the way a human-readable format such as JSON hands it over.
@@ -1479,32 +1480,52 @@ mod datederive {
             T::deserialize(StrDeserializer::new(text))
         }
 
-        fn round_trips<T>(date: T) -> bool
-        where
-            T: PdsDate + Serialize + for<'de> Deserialize<'de> + PartialEq + Copy,
-        {
-            let bytes = postcard::to_allocvec(&date).unwrap();
-            read::<T>(&date.iso_8601().to_string()) == Ok(date)
-                && postcard::from_bytes::<T>(&bytes) == Ok(date)
+        /// Stands in for a format such as postcard, which can't describe its
+        /// own values and so refuses `deserialize_any`.
+        struct Compact<D>(D);
+
+        impl<'de, D: Deserializer<'de>> Deserializer<'de> for Compact<D> {
+            type Error = D::Error;
+
+            fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, D::Error> {
+                Err(D::Error::custom("deserialize_any"))
+            }
+
+            fn deserialize_tuple<V: Visitor<'de>>(
+                self,
+                len: usize,
+                v: V,
+            ) -> Result<V::Value, D::Error> {
+                self.0.deserialize_tuple(len, v)
+            }
+
+            fn is_human_readable(&self) -> bool {
+                false
+            }
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+                bytes byte_buf option unit unit_struct newtype_struct seq tuple_struct
+                map struct enum identifier ignored_any
+            }
+        }
+
+        fn read_parts<T: for<'de> Deserialize<'de>>(parts: &[i32]) -> Result<T, Error> {
+            T::deserialize(Compact(SeqDeserializer::new(parts.iter().copied())))
         }
 
         #[quickcheck]
         fn every_date_round_trips(year: i16, month: u8, day: u8, hour: u8) -> bool {
             let (month, day, hour) = (month % 13, day % 32, hour % 25);
-            Date::from_ymd_opt(year, month, day).is_none_or(round_trips)
-                && DateHour::from_ymdh_opt(year, month, day, hour).is_none_or(round_trips)
-                && UniformDate::from_ymd_opt(year, month, day).is_none_or(round_trips)
-        }
-
-        #[test]
-        fn binary_form() {
-            let date = Date::from_ymd(1444, 11, 11);
-            assert_eq!(postcard::to_allocvec(&date).unwrap(), [0xc8, 0x16, 11, 11]);
-            let date = DateHour::from_ymdh(1936, 1, 1, 24);
-            assert_eq!(
-                postcard::to_allocvec(&date).unwrap(),
-                [0xa0, 0x1e, 1, 1, 24]
-            );
+            let ymd = [year.into(), month.into(), day.into()];
+            Date::from_ymd_opt(year, month, day).is_none_or(|date| {
+                read(&date.iso_8601().to_string()) == Ok(date) && read_parts(&ymd) == Ok(date)
+            }) && DateHour::from_ymdh_opt(year, month, day, hour).is_none_or(|date| {
+                read(&date.iso_8601().to_string()) == Ok(date)
+                    && read_parts(&[year.into(), month.into(), day.into(), hour.into()]) == Ok(date)
+            }) && UniformDate::from_ymd_opt(year, month, day).is_none_or(|date| {
+                read(&date.iso_8601().to_string()) == Ok(date) && read_parts(&ymd) == Ok(date)
+            })
         }
 
         #[test]

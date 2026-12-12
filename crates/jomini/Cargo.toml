@@ -44,7 +44,6 @@ encoding_rs = "0.8"
 # Tests run the lexer on the portable fallback that targets without SIMD use.
 fearless_simd = { version = "1.0", features = ["force_support_fallback"] }
 flate2 = { workspace = true }
-postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 quickcheck = "1"
 quickcheck_macros = "1"
 rawzip = { workspace = true }

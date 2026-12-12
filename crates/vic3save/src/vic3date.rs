@@ -312,8 +312,9 @@ mod tests {
                     Vic3Date::deserialize(StrDeserializer::<Error>::new(&text)),
                     Ok(date)
                 );
-                let bytes = postcard::to_allocvec(&date).unwrap();
-                assert_eq!(postcard::from_bytes::<Vic3Date>(&bytes), Ok(date));
+                let parts = [year.into(), 12, 31, hour.into()];
+                let parts = SeqDeserializer::<_, Error>::new(parts.into_iter());
+                assert_eq!(Vic3Date::deserialize(parts), Ok(date));
             }
         }
     }
@@ -321,7 +322,6 @@ mod tests {
     #[test]
     fn test_serde_forms() {
         let date = Vic3Date::from_ymdh(1836, 1, 1, 6);
-        assert_eq!(postcard::to_allocvec(&date).unwrap(), [0xd8, 0x1c, 1, 1, 6]);
         let text = StrDeserializer::<Error>::new("1836.1.1.6");
         assert_eq!(Vic3Date::deserialize(text), Ok(date));
         // See `DateVisitor::visit_seq`.

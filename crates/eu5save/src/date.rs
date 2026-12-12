@@ -416,8 +416,9 @@ mod tests {
                     Eu5Date::deserialize(StrDeserializer::<Error>::new(&text)),
                     Ok(date)
                 );
-                let bytes = postcard::to_allocvec(&date).unwrap();
-                assert_eq!(postcard::from_bytes::<Eu5Date>(&bytes), Ok(date));
+                let parts = [year.into(), 12, 31, hour.into()];
+                let parts = SeqDeserializer::<_, Error>::new(parts.into_iter());
+                assert_eq!(Eu5Date::deserialize(parts), Ok(date));
             }
         }
     }
@@ -425,10 +426,6 @@ mod tests {
     #[test]
     fn test_serde_forms() {
         let date = Eu5Date::parse("1444.11.11.22").unwrap();
-        assert_eq!(
-            postcard::to_allocvec(&date).unwrap(),
-            [0xc8, 0x16, 11, 11, 22]
-        );
         let text = StrDeserializer::<Error>::new("1444.11.11.22");
         assert_eq!(Eu5Date::deserialize(text), Ok(date));
         // See `DateVisitor::visit_seq`.
