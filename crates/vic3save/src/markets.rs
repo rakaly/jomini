@@ -279,6 +279,10 @@ where
             sparse_goods_matrix.push(building.output_goods.as_sparse_row(&mut goods_index));
         }
     }
+    if goods_index.max_idx() == 0 {
+        return Ok(HashMap::new());
+    }
+
     let goods_matrix = sparse_matrix_to_matrix(sparse_goods_matrix, goods_index.max_idx());
     let (m, n) = goods_matrix.dim();
     if m < n {
@@ -358,6 +362,13 @@ mod tests {
             goods_prices.get(&Vic3Good(1)).copied().unwrap().round() as i32,
             20
         );
+    }
+
+    #[test]
+    fn no_priced_buildings() {
+        let buildings = [test_building(HashMap::from([(Vic3Good(1), 1.0)]), 0.0)];
+        let goods_prices = goods_price_based_on_buildings(buildings.iter()).unwrap();
+        assert!(goods_prices.is_empty());
     }
 
     #[test]
