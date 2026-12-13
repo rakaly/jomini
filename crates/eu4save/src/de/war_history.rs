@@ -218,3 +218,25 @@ impl<'de> de::DeserializeSeed<'de> for ExtendVec<'_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::models::WarHistory;
+
+    #[test]
+    fn war_goal_without_casus_belli() {
+        let data = b"war_goal={ type=\"take_capital_conquest\" }";
+        let history: WarHistory = jomini::text::de::from_windows1252_slice(data).unwrap();
+        let war_goal = history.war_goal.unwrap();
+        assert_eq!(war_goal._type, "take_capital_conquest");
+        assert_eq!(war_goal.casus_belli, None);
+
+        let data = b"war_goal={ type=\"take_province\" casus_belli=\"cb_restore_personal_union\" }";
+        let history: WarHistory = jomini::text::de::from_windows1252_slice(data).unwrap();
+        let war_goal = history.war_goal.unwrap();
+        assert_eq!(
+            war_goal.casus_belli.as_deref(),
+            Some("cb_restore_personal_union")
+        );
+    }
+}

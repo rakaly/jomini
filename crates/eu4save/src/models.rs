@@ -1493,7 +1493,7 @@ pub struct WarParticipantLosses {
 pub struct WarGoal {
     #[serde(alias = "type")]
     pub _type: String,
-    pub casus_belli: String,
+    pub casus_belli: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
