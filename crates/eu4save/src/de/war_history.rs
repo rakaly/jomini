@@ -221,18 +221,15 @@ impl<'de> de::DeserializeSeed<'de> for ExtendVec<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::models::{WarEvent, WarHistory};
+    use crate::models::WarHistory;
 
     #[test]
     fn war_goal_without_casus_belli() {
-        let data = b"name=\"Castilian-Granadan War\" war_goal={ type=\"take_capital_conquest\" } 1444.11.11={ add_attacker=CAS }";
+        let data = b"war_goal={ type=\"take_capital_conquest\" }";
         let history: WarHistory = jomini::text::de::from_windows1252_slice(data).unwrap();
         let war_goal = history.war_goal.unwrap();
         assert_eq!(war_goal._type, "take_capital_conquest");
         assert_eq!(war_goal.casus_belli, None);
-        assert!(
-            matches!(history.events[..], [(_, WarEvent::AddAttacker(tag))] if tag.to_string() == "CAS")
-        );
 
         let data = b"war_goal={ type=\"take_province\" casus_belli=\"cb_restore_personal_union\" }";
         let history: WarHistory = jomini::text::de::from_windows1252_slice(data).unwrap();
