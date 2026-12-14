@@ -26,6 +26,7 @@ pub(crate) use token_bool::*;
 pub use vec_pair::*;
 pub(crate) use yes_map::*;
 
+use crate::models::WarOutcome;
 use crate::CountryTag;
 use serde::{Deserialize, Deserializer};
 
@@ -48,4 +49,19 @@ where
 {
     let tag = CountryTag::deserialize(deserializer)?;
     Ok(Some(tag).filter(CountryTag::is_some))
+}
+
+/// Reads a war's `outcome`; a value outside 1 to 3 is `None` instead of an error
+pub(crate) fn deserialize_war_outcome<'de, D>(
+    deserializer: D,
+) -> Result<Option<WarOutcome>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(match i32::deserialize(deserializer)? {
+        1 => Some(WarOutcome::WhitePeace),
+        2 => Some(WarOutcome::AttackerWon),
+        3 => Some(WarOutcome::DefenderWon),
+        _ => None,
+    })
 }
