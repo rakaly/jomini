@@ -1,7 +1,9 @@
 use crate::utils;
 use eu4save::{
     file::{Eu4FileEntryName, Eu4FsFileKind, Eu4Modeller},
-    models::{CountryEvent, CountryGovernment, Meta, Modifier, Regency, Revolution, Rival},
+    models::{
+        CountryEvent, CountryGovernment, Meta, Modifier, Regency, Revolution, Rival, WarOutcome,
+    },
     query::{
         BuildingConstruction, BuildingEvent, NationEvent, NationEventKind, NationEvents,
         PlayerHistory, Query,
@@ -486,6 +488,25 @@ fn test_paperman_text() -> Result<(), Box<dyn Error>> {
     let heresy = war("2nd Qara Qoyunlu Purge of Farsi Heresy");
     assert_eq!(heresy.attackers, ["PER", "SRV", "TAB"]);
     assert!(heresy.defenders.is_empty());
+    assert_eq!(berry.outcome, None);
+
+    let outcome = |name: &str| {
+        let war = game.previous_wars.iter().find(|x| x.name == name).unwrap();
+        war.outcome
+    };
+    assert_eq!(
+        outcome("Vietnamese Purge of Cambodian Heresy"),
+        Some(WarOutcome::WhitePeace)
+    );
+    assert_eq!(
+        outcome("Air Conquest of Marghi"),
+        Some(WarOutcome::AttackerWon)
+    );
+    assert_eq!(
+        outcome("3rd Haixi Conquest of Korchin"),
+        Some(WarOutcome::DefenderWon)
+    );
+    assert_eq!(outcome("Crusade for Granada"), None);
     Ok(())
 }
 

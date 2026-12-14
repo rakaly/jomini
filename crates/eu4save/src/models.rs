@@ -1472,6 +1472,11 @@ pub struct ActiveWar {
     pub defenders: Vec<CountryTag>,
     pub original_attacker: CountryTag,
     pub original_defender: CountryTag,
+    /// How the war leaders' final peace went; separate peaces don't change it.
+    /// Absent while the war goes on and when it ended without a peace, as when
+    /// a side's leader was annexed
+    #[jomini(default, deserialize_with = "deserialize_war_outcome")]
+    pub outcome: Option<WarOutcome>,
 }
 
 #[derive(Debug, Clone, JominiDeserialize)]
@@ -1483,6 +1488,20 @@ pub struct PreviousWar {
     pub participants: Vec<WarParticipant>,
     pub original_attacker: CountryTag,
     pub original_defender: CountryTag,
+    /// How the war leaders' final peace went; separate peaces don't change it.
+    /// Absent while the war goes on and when it ended without a peace, as when
+    /// a side's leader was annexed
+    #[jomini(default, deserialize_with = "deserialize_war_outcome")]
+    pub outcome: Option<WarOutcome>,
+}
+
+/// The result of a war's final peace
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub enum WarOutcome {
+    WhitePeace,
+    AttackerWon,
+    DefenderWon,
 }
 
 #[derive(Debug, Clone, Deserialize)]
