@@ -824,6 +824,19 @@ pub struct Country {
     pub absolutism: f32,
     #[jomini(default)]
     pub horde_unity: f32,
+    /// Of a revolutionary government, from 0 to 100
+    #[jomini(default)]
+    pub revolutionary_zeal: f32,
+    /// The balance of a states general, from the statists at -1 to the
+    /// monarchists at 1
+    #[jomini(default)]
+    pub statists_vs_monarchists: f32,
+    /// When the country last went bankrupt
+    pub last_bankrupt: Option<Eu4Date>,
+    /// Whether the game made the country an invader, which has the
+    /// `invasion_nation` static modifier
+    #[jomini(default)]
+    pub invasion_nation: bool,
     #[jomini(default)]
     pub splendor: f32,
     #[jomini(default)]
