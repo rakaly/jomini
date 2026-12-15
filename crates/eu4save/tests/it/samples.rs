@@ -146,6 +146,14 @@ fn test_eu4_compressed_text() -> Result<(), Box<dyn Error>> {
     assert_eq!(file.encoding(), Encoding::TextZip);
     assert_eq!(save.meta.player, "ENG");
 
+    // The leader first
+    let leagues: Vec<Vec<&str>> = (save.game.trade_leagues.iter())
+        .map(|x| x.members.iter().map(|x| x.as_str()).collect())
+        .collect();
+    assert_eq!(
+        leagues,
+        [vec!["HSA", "RIG", "OLD", "MAG", "LUN", "BRE", "HAM"]]
+    );
     Ok(())
 }
 

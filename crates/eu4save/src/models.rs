@@ -108,6 +108,8 @@ impl<'de> Deserialize<'de> for Eu4Save {
             pub active_wars: Vec<ActiveWar>,
             #[jomini(duplicated, alias = "previous_war")]
             pub previous_wars: Vec<PreviousWar>,
+            #[jomini(duplicated, alias = "trade_league")]
+            pub trade_leagues: Vec<TradeLeague>,
             #[jomini(default)]
             pub achievement_ok: bool,
             #[jomini(default)]
@@ -165,6 +167,7 @@ impl<'de> Deserialize<'de> for Eu4Save {
                 inflation_statistics: result.inflation_statistics,
                 active_wars: result.active_wars,
                 previous_wars: result.previous_wars,
+                trade_leagues: result.trade_leagues,
                 achievement_ok: result.achievement_ok,
                 achievement: result.achievement,
                 completed_achievements: result.completed_achievements,
@@ -225,6 +228,8 @@ pub struct GameState {
     pub active_wars: Vec<ActiveWar>,
     #[jomini(duplicated, alias = "previous_war")]
     pub previous_wars: Vec<PreviousWar>,
+    #[jomini(duplicated, alias = "trade_league")]
+    pub trade_leagues: Vec<TradeLeague>,
     #[jomini(default)]
     pub achievement_ok: bool,
     #[jomini(default)]
@@ -237,6 +242,14 @@ pub struct GameState {
     #[jomini(default)]
     pub institutions: Vec<i32>,
     pub random_world: Option<i32>,
+}
+
+/// Merchant republics and the countries that joined them
+#[derive(Debug, Clone, JominiDeserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct TradeLeague {
+    /// The leader, then the countries that joined it
+    pub members: Vec<CountryTag>,
 }
 
 #[derive(Debug, Clone, JominiDeserialize)]
