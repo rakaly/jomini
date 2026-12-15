@@ -507,6 +507,20 @@ fn test_paperman_text() -> Result<(), Box<dyn Error>> {
         Some(WarOutcome::DefenderWon)
     );
     assert_eq!(outcome("Crusade for Granada"), None);
+
+    let leagues: Vec<Vec<&str>> = (game.trade_leagues.iter())
+        .map(|x| x.members.iter().map(|x| x.as_str()).collect())
+        .collect();
+    assert_eq!(
+        leagues,
+        [
+            vec!["BTN", "TER"],
+            vec!["NGP", "GHR", "KTU", "BST"],
+            vec!["CHV", "KMC"],
+            vec!["VEN", "MAN"],
+            vec!["BLA", "KIO"],
+        ]
+    );
     Ok(())
 }
 
