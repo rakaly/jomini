@@ -419,6 +419,18 @@ pub fn parse_overflowing_losses() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn test_trade_leagues() -> Result<(), Box<dyn Error>> {
+    let file = utils::request_file("skan-cb25b0.eu4");
+    let file = Eu4File::from_file(file)?;
+    let save = file.parse_save(&HashMap::<u16, &str>::new())?;
+    let leagues: Vec<Vec<&str>> = (save.game.trade_leagues.iter())
+        .map(|x| x.members.iter().map(|x| x.as_str()).collect())
+        .collect();
+    assert_eq!(leagues, [vec!["VEN", "BOS", "CLI"], vec!["GEN", "SIE"]]);
+    Ok(())
+}
+
+#[test]
 fn test_missing_leader_activation_save() -> Result<(), Box<dyn Error>> {
     let file = utils::request_file("skan-cb25b0.eu4");
     let file = Eu4File::from_file(file)?;
@@ -507,20 +519,6 @@ fn test_paperman_text() -> Result<(), Box<dyn Error>> {
         Some(WarOutcome::DefenderWon)
     );
     assert_eq!(outcome("Crusade for Granada"), None);
-
-    let leagues: Vec<Vec<&str>> = (game.trade_leagues.iter())
-        .map(|x| x.members.iter().map(|x| x.as_str()).collect())
-        .collect();
-    assert_eq!(
-        leagues,
-        [
-            vec!["BTN", "TER"],
-            vec!["NGP", "GHR", "KTU", "BST"],
-            vec!["CHV", "KMC"],
-            vec!["VEN", "MAN"],
-            vec!["BLA", "KIO"],
-        ]
-    );
     Ok(())
 }
 
