@@ -55,24 +55,15 @@ pub(crate) fn boundary(b: u8) -> u8 {
     CHARACTER_CLASS[usize::from(b)]
 }
 
+pub(crate) const SCALAR_BOUNDARIES: &[u8] = b"\t\n\x0b\x0c\r !#;<=>[]{}";
+
 const fn create_character_class_table() -> [u8; 256] {
     let mut table = [0u8; 256];
-    table[b'\t' as usize] = 1;
-    table[b'\n' as usize] = 1;
-    table[b'\x0b' as usize] = 1; // \v
-    table[b'\x0c' as usize] = 1; // \f
-    table[b'\r' as usize] = 1;
-    table[b' ' as usize] = 1;
-    table[b'!' as usize] = 1;
-    table[b'#' as usize] = 1;
-    table[b';' as usize] = 1;
-    table[b'<' as usize] = 1;
-    table[b'=' as usize] = 1;
-    table[b'>' as usize] = 1;
-    table[b'[' as usize] = 1;
-    table[b']' as usize] = 1;
-    table[b'}' as usize] = 1;
-    table[b'{' as usize] = 1;
+    let mut i = 0;
+    while i < SCALAR_BOUNDARIES.len() {
+        table[SCALAR_BOUNDARIES[i] as usize] = 1;
+        i += 1;
+    }
     table
 }
 
