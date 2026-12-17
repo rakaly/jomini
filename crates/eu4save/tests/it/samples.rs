@@ -2,13 +2,14 @@ use crate::utils;
 use eu4save::{
     file::{Eu4FileEntryName, Eu4FsFileKind, Eu4Modeller},
     models::{
-        CountryEvent, CountryGovernment, Meta, Modifier, Regency, Revolution, Rival, WarOutcome,
+        ControllerEvent, CountryEvent, CountryGovernment, Meta, Modifier, ProvinceEvent, Regency,
+        Revolution, Rival, WarOutcome,
     },
     query::{
         BuildingConstruction, BuildingEvent, NationEvent, NationEventKind, NationEvents,
         PlayerHistory, Query,
     },
-    Encoding, Eu4Date, Eu4File, MeltOptions, PdsDate, ProvinceId,
+    CountryTag, Encoding, Eu4Date, Eu4File, MeltOptions, PdsDate, ProvinceId,
 };
 use highway::{HighwayHash, HighwayHasher};
 use std::{collections::HashMap, error::Error};
@@ -227,6 +228,10 @@ pub fn parse_multiplayer_saves() -> Result<(), Box<dyn Error>> {
     assert_eq!(history2.iter().find(|x| x.building == "hre"), None);
     assert_eq!(history2.iter().find(|x| x.building == "is_city"), None);
 
+    // The start-date entry gives the actual owner. The next day's entry
+    // just repeats the owner from the game's setup files.
+    assert_eq!(utils::misowned_provinces(&query), vec![]);
+
     let province_owners = query.province_owners();
     let nation_events = query.nation_events(&province_owners);
 
@@ -376,6 +381,30 @@ pub fn parse_multiplayer_saves() -> Result<(), Box<dyn Error>> {
     let checksum = HighwayHasher::default().hash256(output.as_slice());
     insta::assert_snapshot!(format!("{:016x}{:016x}{:016x}{:016x}", checksum[0], checksum[1], checksum[2], checksum[3]), @"797b0e57554f23295207de558dcb4822d5544cba90203c1376072749ec317356");
 
+    Ok(())
+}
+
+#[test]
+pub fn province_owners_follow_native_tribes_that_move() -> Result<(), Box<dyn Error>> {
+    let data = utils::request_file("mp_Uesugi.eu4");
+    let file = Eu4File::from_file(data)?;
+    let mut save = file.parse_save(&HashMap::<u16, &str>::new())?;
+
+    // Both a migration and a revolt can record `controller = ---` without
+    // an owner entry. After a migration the province is unowned. After a
+    // revolt the owner regains control, recorded by a second entry.
+    let date = Eu4Date::from_ymd(1800, 1, 1);
+    let control = |tag| ProvinceEvent::Controller(ControllerEvent { tag });
+    let moved = save.game.provinces.get_mut(&ProvinceId::from(236)).unwrap();
+    moved.owner = None;
+    moved.history.events.push((date, control(CountryTag::NONE)));
+    let revolted = save.game.provinces.get_mut(&ProvinceId::from(1)).unwrap();
+    let owner = revolted.owner.unwrap();
+    let events = &mut revolted.history.events;
+    events.push((date, control(CountryTag::NONE)));
+    events.push((date.add_days(1), control(owner)));
+
+    assert_eq!(utils::misowned_provinces(&Query::from_save(save)), vec![]);
     Ok(())
 }
 

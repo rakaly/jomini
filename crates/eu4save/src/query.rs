@@ -1260,7 +1260,7 @@ fn nation_events(save: &Eu4Save, province_owners: &ProvinceOwners) -> Vec<Nation
         }
 
         let new_count = counts.entry(store).or_insert(0);
-        if *new_count == 0 && change.date > save.game.start_date {
+        if *new_count == 0 && change.date >= save.game.start_date {
             nation_events.entry(store).or_default().push(NationEvent {
                 date: change.date,
                 kind: NationEventKind::Appeared,
@@ -1348,29 +1348,80 @@ fn province_slots(save: &Eu4Save) -> usize {
 fn province_owners(save: &Eu4Save) -> ProvinceOwners {
     let slots = province_slots(save);
     let mut initial = vec![CountryTag::NONE; slots];
-    let mut owners = vec![CountryTag::NONE; slots];
     let mut changes = Vec::with_capacity(save.game.provinces.len() * 2);
+    let start = save.game.start_date;
+    let day_after_start = start.add_days(1);
     for (&id, province) in &save.game.provinces {
-        let prov_id = usize::from(id.as_u16());
-        initial[prov_id] = province.history.owner.unwrap_or(CountryTag::NONE);
-        owners[prov_id] = province.history.owner.unwrap_or(CountryTag::NONE);
+        let events = &province.history.events;
+        let is_owner = |event: &ProvinceEvent| matches!(event, ProvinceEvent::Owner(_));
 
-        for (date, event) in &province.history.events {
-            if let ProvinceEvent::Owner(new_owner) = *event {
-                // Check to make sure the province really changed hands. Exclude
-                // change owner events if the owner didn't change hands.
-                // In the trycone save, Leinster is listed as the new owner of
-                // Laighin in 1444.11.12 even though they already owned it
+        // history.owner comes from the game's setup files. A random new
+        // world or a mod can leave the province unowned without recording
+        // the change. If the save shows no owner and the history has no
+        // dated owner entries, treat the province as unowned from the start.
+        let has_owner_entry = events.iter().any(|(_, event)| is_owner(event));
+        let start_owner = match province.history.owner {
+            Some(_) if !has_owner_entry && province.owner.is_none() => CountryTag::NONE,
+            owner => owner.unwrap_or(CountryTag::NONE),
+        };
+        initial[usize::from(id.as_u16())] = start_owner;
 
-                let prev_owner = std::mem::replace(&mut owners[prov_id], new_owner);
-                if prev_owner != new_owner {
-                    changes.push(ProvinceOwnerChange {
-                        date: *date,
-                        province: id,
-                        from: prev_owner,
-                        to: new_owner,
-                    });
+        // Some saves record the actual owner on the start date, then
+        // repeat the setup file's owner the next day. Ignore that repeat.
+        // Keep `owner = ---` because the setup files never use `---` as
+        // an owner, so the province really did become unowned.
+        let owned_at_start = events
+            .iter()
+            .any(|(date, event)| *date == start && is_owner(event));
+
+        // When a native tribe moves away, the save records only
+        // `controller = ---`. Treat the province as unowned unless an
+        // owner entry exists that day or another controller entry comes
+        // before the next owner entry. The latter means the loss of
+        // control was temporary, as during a revolt.
+        let left = |index: usize, date: &Eu4Date| {
+            let next = events[index..].iter().find(|(day, event)| {
+                day > date
+                    && matches!(
+                        event,
+                        ProvinceEvent::Owner(_) | ProvinceEvent::Controller(_)
+                    )
+            });
+            !events
+                .iter()
+                .any(|(day, event)| day == date && is_owner(event))
+                && !matches!(next, Some((_, ProvinceEvent::Controller(_))))
+        };
+
+        let mut owner = start_owner;
+        for (index, (date, event)) in events.iter().enumerate() {
+            let new_owner = match *event {
+                ProvinceEvent::Owner(tag)
+                    if owned_at_start && *date == day_after_start && tag != CountryTag::NONE =>
+                {
+                    continue
                 }
+                ProvinceEvent::Owner(tag) => tag,
+
+                ProvinceEvent::Controller(ref controller)
+                    if controller.tag == CountryTag::NONE && left(index, date) =>
+                {
+                    CountryTag::NONE
+                }
+                _ => continue,
+            };
+
+            // Skip entries that repeat the current owner. In the trycone
+            // save, the entry for 1444.11.12 gives Laighin to Leinster,
+            // which already owned it.
+            let prev_owner = std::mem::replace(&mut owner, new_owner);
+            if prev_owner != new_owner {
+                changes.push(ProvinceOwnerChange {
+                    date: *date,
+                    province: id,
+                    from: prev_owner,
+                    to: new_owner,
+                });
             }
         }
     }
