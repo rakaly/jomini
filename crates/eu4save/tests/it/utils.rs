@@ -1,6 +1,7 @@
 use eu4save::{
     models::{Advisor, CountryEvent, Eu4Save},
-    Eu4Date,
+    query::Query,
+    CountryTag, Eu4Date, ProvinceId,
 };
 use std::fs::File;
 
@@ -37,4 +38,29 @@ pub fn advisor(save: &Eu4Save, id: u32) -> &Advisor {
         .flat_map(|x| x.history.advisors.iter())
         .find(|x| x.id.id == id)
         .unwrap()
+}
+
+/// The provinces whose owner, replayed from the province owner changes up
+/// to the save date, is not the owner that the save gives them.
+pub fn misowned_provinces(query: &Query) -> Vec<ProvinceId> {
+    let owners = query.province_owners();
+    let nation_events = query.nation_events(&owners);
+    let tag_resolver = query.tag_resolver(&nation_events);
+    let resolver = tag_resolver.at(query.save().meta.date);
+    let mut replayed: Vec<_> = owners.initial.iter().map(|tag| (*tag, None)).collect();
+    for change in &owners.changes {
+        replayed[usize::from(change.province.as_u16())] = (change.to, Some(change.date));
+    }
+
+    let mut result: Vec<_> = (query.save().game.provinces.iter())
+        .filter(|(id, province)| {
+            let (tag, date) = replayed[usize::from(id.as_u16())];
+            let date = date.unwrap_or(query.save().game.start_date);
+            let current = resolver.resolve(tag, date).map_or(tag, |x| x.current);
+            current != province.owner.unwrap_or(CountryTag::NONE)
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    result.sort_unstable();
+    result
 }

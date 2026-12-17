@@ -978,7 +978,10 @@ ironman_test!(
         patch: "1.31.0.0",
         date: Eu4Date::parse("1444.11.11").unwrap()
     },
-    |_query: Query, melted_data: &[u8]| {
+    |query: Query, melted_data: &[u8]| {
+        // Some provinces start without the owner of the setup files
+        assert_eq!(utils::misowned_provinces(&query), vec![]);
+
         // Find inukshuk
         memchr::memmem::find(melted_data, b"date_built=-2000.1.1").unwrap();
         memchr::memmem::find(melted_data, b"navy_strength=0.00000").unwrap();
@@ -1252,6 +1255,10 @@ ironman_test!(
     },
     |query: Query, melted_data: &[u8]| {
         assert_eq!(query.save().game.random_world, Some(381160688));
+
+        // The province history starts from the owners of the setup files,
+        // which the random new world does not have
+        assert_eq!(utils::misowned_provinces(&query), vec![]);
 
         // The game writes this boolean as a token
         assert!(
