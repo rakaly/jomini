@@ -1355,10 +1355,10 @@ fn province_owners(save: &Eu4Save) -> ProvinceOwners {
         let events = &province.history.events;
         let is_owner = |event: &ProvinceEvent| matches!(event, ProvinceEvent::Owner(_));
 
-        // The history starts from the owner in the game's setup files, which
-        // a save can start without, as in a random new world. A province that
-        // no entry gives an owner keeps the one it started with, so one that
-        // is unowned at the end started unowned.
+        // history.owner comes from the game's setup files. A random new
+        // world or a mod can leave the province unowned without recording
+        // the change. If the save shows no owner and the history has no
+        // dated owner entries, treat the province as unowned from the start.
         let has_owner_entry = events.iter().any(|(_, event)| is_owner(event));
         let start_owner = match province.history.owner {
             Some(_) if !has_owner_entry && province.owner.is_none() => CountryTag::NONE,
@@ -1366,16 +1366,19 @@ fn province_owners(save: &Eu4Save) -> ProvinceOwners {
         };
         initial[usize::from(id.as_u16())] = start_owner;
 
-        // Some saves list an owner on the start date and then, as the setup
-        // files have it, another on the day after. The province stays with
-        // the first, unless the day after empties it.
+        // Some saves record the actual owner on the start date, then
+        // repeat the setup file's owner the next day. Ignore that repeat.
+        // Keep `owner = ---` because the setup files never use `---` as
+        // an owner, so the province really did become unowned.
         let owned_at_start = events
             .iter()
             .any(|(date, event)| *date == start && is_owner(event));
 
-        // A native tribe that moves away leaves its province with no
-        // controller, and no owner entry. When the controller is only lost
-        // for a time, as to a revolt, a new controller follows.
+        // When a native tribe moves away, the save records only
+        // `controller = ---`. Treat the province as unowned unless an
+        // owner entry exists that day or another controller entry comes
+        // before the next owner entry. The latter means the loss of
+        // control was temporary, as during a revolt.
         let left = |index: usize, date: &Eu4Date| {
             let next = events[index..].iter().find(|(day, event)| {
                 day > date
@@ -1408,10 +1411,9 @@ fn province_owners(save: &Eu4Save) -> ProvinceOwners {
                 _ => continue,
             };
 
-            // Check to make sure the province really changed hands. Exclude
-            // change owner events if the owner didn't change hands.
-            // In the trycone save, Leinster is listed as the new owner of
-            // Laighin in 1444.11.12 even though they already owned it
+            // Skip entries that repeat the current owner. In the trycone
+            // save, the entry for 1444.11.12 gives Laighin to Leinster,
+            // which already owned it.
             let prev_owner = std::mem::replace(&mut owner, new_owner);
             if prev_owner != new_owner {
                 changes.push(ProvinceOwnerChange {

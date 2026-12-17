@@ -228,7 +228,8 @@ pub fn parse_multiplayer_saves() -> Result<(), Box<dyn Error>> {
     assert_eq!(history2.iter().find(|x| x.building == "hre"), None);
     assert_eq!(history2.iter().find(|x| x.building == "is_city"), None);
 
-    // An owner on the start date stays despite another on the day after
+    // The start-date entry gives the actual owner. The next day's entry
+    // just repeats the owner from the game's setup files.
     assert_eq!(utils::misowned_provinces(&query), vec![]);
 
     let province_owners = query.province_owners();
@@ -389,9 +390,9 @@ pub fn province_owners_follow_native_tribes_that_move() -> Result<(), Box<dyn Er
     let file = Eu4File::from_file(data)?;
     let mut save = file.parse_save(&HashMap::<u16, &str>::new())?;
 
-    // A tribe that moves away leaves its province with no controller and
-    // no owner entry. A revolt that takes control for a time is followed by
-    // a new controller.
+    // Both a migration and a revolt can record `controller = ---` without
+    // an owner entry. After a migration the province is unowned. After a
+    // revolt the owner regains control, recorded by a second entry.
     let date = Eu4Date::from_ymd(1800, 1, 1);
     let control = |tag| ProvinceEvent::Controller(ControllerEvent { tag });
     let moved = save.game.provinces.get_mut(&ProvinceId::from(236)).unwrap();

@@ -979,7 +979,8 @@ ironman_test!(
         date: Eu4Date::parse("1444.11.11").unwrap()
     },
     |query: Query, melted_data: &[u8]| {
-        // Some provinces start without the owner of the setup files
+        // Some provinces start unowned even though the game's setup
+        // files list an owner.
         assert_eq!(utils::misowned_provinces(&query), vec![]);
 
         // Find inukshuk
@@ -1256,8 +1257,8 @@ ironman_test!(
     |query: Query, melted_data: &[u8]| {
         assert_eq!(query.save().game.random_world, Some(381160688));
 
-        // The province history starts from the owners of the setup files,
-        // which the random new world does not have
+        // The random new world leaves some provinces unowned, but their
+        // history still lists the owner from the game's setup files.
         assert_eq!(utils::misowned_provinces(&query), vec![]);
 
         // The game writes this boolean as a token

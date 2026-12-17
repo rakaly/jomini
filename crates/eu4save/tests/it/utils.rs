@@ -40,8 +40,9 @@ pub fn advisor(save: &Eu4Save, id: u32) -> &Advisor {
         .unwrap()
 }
 
-/// The provinces whose owner, replayed from the province owner changes up
-/// to the save date, is not the owner that the save gives them.
+/// Returns the IDs of provinces whose ownership history disagrees with
+/// the save. Replays ownership changes and accounts for countries that
+/// changed tags before comparing owners on the save date.
 pub fn misowned_provinces(query: &Query) -> Vec<ProvinceId> {
     let owners = query.province_owners();
     let nation_events = query.nation_events(&owners);
