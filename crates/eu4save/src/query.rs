@@ -1368,7 +1368,7 @@ fn province_owners(save: &Eu4Save) -> ProvinceOwners {
 
         // Some saves list an owner on the start date and then, as the setup
         // files have it, another on the day after. The province stays with
-        // the first.
+        // the first, unless the day after empties it.
         let owned_at_start = events
             .iter()
             .any(|(date, event)| *date == start && is_owner(event));
@@ -1393,7 +1393,11 @@ fn province_owners(save: &Eu4Save) -> ProvinceOwners {
         let mut owner = start_owner;
         for (index, (date, event)) in events.iter().enumerate() {
             let new_owner = match *event {
-                ProvinceEvent::Owner(_) if owned_at_start && *date == day_after_start => continue,
+                ProvinceEvent::Owner(tag)
+                    if owned_at_start && *date == day_after_start && tag != CountryTag::NONE =>
+                {
+                    continue
+                }
                 ProvinceEvent::Owner(tag) => tag,
 
                 ProvinceEvent::Controller(ref controller)
