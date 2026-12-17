@@ -1260,7 +1260,7 @@ fn nation_events(save: &Eu4Save, province_owners: &ProvinceOwners) -> Vec<Nation
         }
 
         let new_count = counts.entry(store).or_insert(0);
-        if *new_count == 0 && change.date > save.game.start_date {
+        if *new_count == 0 && change.date >= save.game.start_date {
             nation_events.entry(store).or_default().push(NationEvent {
                 date: change.date,
                 kind: NationEventKind::Appeared,
