@@ -244,6 +244,28 @@ pub struct GameState {
     pub random_world: Option<i32>,
 }
 
+/// The `native` block of a country, of which only its federation is read
+#[derive(Debug, Clone, JominiDeserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct NativeCountry {
+    /// The federation it is a member of, which every member lists
+    pub federation: Option<Federation>,
+}
+
+/// Native countries that federated, and the advancements they enacted
+#[derive(Debug, Clone, JominiDeserialize)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+pub struct Federation {
+    #[jomini(default)]
+    pub members: Vec<CountryTag>,
+    pub leader: Option<CountryTag>,
+    /// From 0 to 100
+    #[jomini(default)]
+    pub cohesion: f32,
+    #[jomini(default)]
+    pub advancements: Vec<String>,
+}
+
 /// Merchant republics and the countries that joined them
 #[derive(Debug, Clone, JominiDeserialize)]
 #[cfg_attr(feature = "serialize", derive(Serialize))]
@@ -925,6 +947,8 @@ pub struct Country {
     pub factions: Vec<Faction>,
     pub parliament: Option<Parliament>,
     pub native_policy: Option<i32>,
+    /// Of native countries
+    pub native: Option<NativeCountry>,
     #[jomini(default)]
     pub custom_national_ideas: Vec<CustomNationalIdea>,
     /// Trade goods with a trading in bonus, as indices from 1 into the goods in

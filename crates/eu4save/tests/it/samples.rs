@@ -2,8 +2,8 @@ use crate::utils;
 use eu4save::{
     file::{Eu4FileEntryName, Eu4FsFileKind, Eu4Modeller},
     models::{
-        ControllerEvent, CountryEvent, CountryGovernment, Meta, Modifier, ProvinceEvent, Regency,
-        Revolution, Rival, WarOutcome,
+        ControllerEvent, CountryEvent, CountryGovernment, Meta, Modifier, NativeCountry,
+        ProvinceEvent, Regency, Revolution, Rival, WarOutcome,
     },
     query::{
         BuildingConstruction, BuildingEvent, NationEvent, NationEventKind, NationEvents,
@@ -817,4 +817,27 @@ fn test_eu4_revolution_target() {
     let revolution: Revolution =
         deserialize_text("has_first_revolution_started=yes\nrevolution_target=USA");
     assert_eq!(revolution.target, Some("USA".parse().unwrap()));
+}
+
+#[test]
+fn test_eu4_native_federation() {
+    let native: NativeCountry = deserialize_text(
+        "type=1 adm_dev=1.634 provinces={ 894 896 } migration_steps=0
+        federation={
+            members={ CAD WIC PCH NTC }
+            leader=CAD
+            cohesion=100.000
+            advancements={ \"joint_grain_depots\" \"pax_americana\" }
+            offensive_war=no
+        }",
+    );
+    let federation = native.federation.unwrap();
+    let members: Vec<_> = federation.members.iter().map(|x| x.as_str()).collect();
+    assert_eq!(members, ["CAD", "WIC", "PCH", "NTC"]);
+    assert_eq!(federation.leader, Some("CAD".parse().unwrap()));
+    assert_eq!(federation.cohesion, 100.0);
+    assert_eq!(
+        federation.advancements,
+        ["joint_grain_depots", "pax_americana"]
+    );
 }
