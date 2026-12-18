@@ -781,6 +781,23 @@ fn test_eu4_modifier_sources() -> Result<(), Box<dyn Error>> {
     assert_eq!(celestial.emperor, Some("MNG".parse()?));
     assert_eq!(celestial.imperial_influence, 55.98);
     assert_eq!(celestial.decree.decree_name, None);
+
+    let federation = |tag: &str| country(tag).native.as_ref().unwrap().federation.as_ref();
+    let sioux = federation("SIO").unwrap();
+    assert_eq!(sioux.members, ["SIO", "ASI", "KIO"]);
+    assert_eq!(
+        sioux.advancements,
+        [
+            "joint_grain_depots",
+            "united_resistance",
+            "unified_warbands",
+            "pax_americana",
+            "shared_knowledge",
+            "chartered_settlements",
+            "mutual_trust",
+        ]
+    );
+    assert!(federation("ASI").is_none());
     Ok(())
 }
 
