@@ -1,3 +1,8 @@
+## v0.39.3 - 2026-12-20
+
+- Case insensitive conversion of "no" and "yes" to booleans. JSON output not impacted [#384](https://github.com/rakaly/jomini/pull/384)
+- TextTape received scalar detection fixes on x86 SSE2 [#380](https://github.com/rakaly/jomini/pull/380)
+
 ## v0.39.2 - 2026-12-12
 
 - Round-trip dates with serde and iso-8601 parsing [#374](https://github.com/rakaly/jomini/pull/374)
