@@ -814,10 +814,8 @@ enum Narrowed {
 /// Narrow the decoded text of a scalar. Each document model has the same
 /// decoded text, so it gives the same JSON.
 fn narrow_text(text: &str) -> Option<Narrowed> {
-    match text {
-        "yes" => return Some(Narrowed::Bool(true)),
-        "no" => return Some(Narrowed::Bool(false)),
-        _ => {}
+    if let Some(value) = super::narrow_bool(text.as_bytes()) {
+        return Some(Narrowed::Bool(value));
     }
     if !is_decimal(text.as_bytes()) {
         return None;
@@ -911,6 +909,7 @@ mod tests {
     )]
     #[case("c = rgb { 1 2 }", r#"{"c":{"rgb":[1,2]}}"#)]
     #[case("c = \"x\" { v = no }", r#"{"c":{"x":{"v":false}}}"#)]
+    #[case("name=YES a=nO", r#"{"name":"YES","a":"nO"}"#)]
     #[case(
         "a ?= 1 b >= 2 c == 3",
         r#"{"a":{"EXISTS":1},"b":{"GREATER_THAN_EQUAL":2},"c":{"EXACT":3}}"#

@@ -89,7 +89,8 @@ impl<'a> Scalar<'a> {
         to_f64(self.data)
     }
 
-    /// Try converting the scalar to boolean, only "yes" and "no" can be mapped:
+    /// Try converting the scalar to boolean. Only "yes" and "no" can be
+    /// mapped, in any ASCII case:
     ///
     /// ```
     /// use jomini::Scalar;
@@ -97,7 +98,7 @@ impl<'a> Scalar<'a> {
     /// let v1 = Scalar::new(b"yes");
     /// assert_eq!(v1.to_bool(), Ok(true));
     ///
-    /// let v2 = Scalar::new(b"no");
+    /// let v2 = Scalar::new(b"No");
     /// assert_eq!(v2.to_bool(), Ok(false));
     /// ```
     #[inline]
@@ -173,8 +174,8 @@ impl fmt::Display for Scalar<'_> {
 #[inline]
 fn to_bool(d: &[u8]) -> Result<bool, ScalarError> {
     match d {
-        [b'y', b'e', b's'] => Ok(true),
-        [b'n', b'o'] => Ok(false),
+        value if value.eq_ignore_ascii_case(b"yes") => Ok(true),
+        value if value.eq_ignore_ascii_case(b"no") => Ok(false),
         _ => Err(ScalarError::InvalidBool),
     }
 }
@@ -426,6 +427,8 @@ mod tests {
     fn scalar_to_bool() {
         assert_eq!((Scalar::new(b"yes").to_bool()), Ok(true));
         assert_eq!((Scalar::new(b"no").to_bool()), Ok(false));
+        assert_eq!(Scalar::new(b"yEs").to_bool(), Ok(true));
+        assert_eq!(Scalar::new(b"No").to_bool(), Ok(false));
         assert_eq!((Scalar::new(b"-1").to_f64()), Ok(-1.0));
     }
 

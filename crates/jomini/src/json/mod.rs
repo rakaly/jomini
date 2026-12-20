@@ -564,13 +564,23 @@ where
     }
 }
 
+/// Narrow a scalar to a boolean. Unlike
+/// [`Scalar::to_bool`](crate::Scalar::to_bool) it matches the case exactly.
+fn narrow_bool(text: &[u8]) -> Option<bool> {
+    match text {
+        b"yes" => Some(true),
+        b"no" => Some(false),
+        _ => None,
+    }
+}
+
 fn serialize_scalar<E, S>(reader: &ValueReader<E>, s: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
     E: Encoding + Clone,
 {
     let scalar = reader.read_scalar().unwrap();
-    if let Ok(x) = scalar.to_bool() {
+    if let Some(x) = narrow_bool(scalar.as_bytes()) {
         return s.serialize_bool(x);
     }
 
@@ -988,6 +998,12 @@ mod tests {
     fn test_serialize_to_json() {
         let json = serialize(b"foo=bar");
         assert_eq!(&json, r#"{"foo":"bar"}"#);
+    }
+
+    #[test]
+    fn test_bool_narrowing_matches_case() {
+        let json = serialize(b"name=YES a=No b=yes c=no");
+        assert_eq!(&json, r#"{"name":"YES","a":"No","b":true,"c":false}"#);
     }
 
     #[test]
