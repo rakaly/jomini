@@ -415,6 +415,11 @@ pub enum DiplomacySubjectType {
     ColonialNation,
     Conquistador,
     TradeCompany,
+    Secessionists,
+    StateBank,
+    Pronoia,
+    FamilialGovernor,
+    ImperialFreeCity,
     #[serde(other)]
     Other,
 }
