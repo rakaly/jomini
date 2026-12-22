@@ -6,6 +6,7 @@ mod countries;
 mod culture_manager;
 mod de;
 mod diplomacy_manager;
+mod estate_manager;
 mod great_power_manager;
 mod international_organization_manager;
 mod loan_manager;
@@ -28,6 +29,7 @@ pub use color::Color;
 pub use countries::*;
 pub use culture_manager::*;
 pub use diplomacy_manager::*;
+pub use estate_manager::*;
 pub use great_power_manager::*;
 pub use international_organization_manager::*;
 pub use loan_manager::*;
@@ -113,6 +115,8 @@ pub struct Gamestate<'bump> {
     pub culture_manager: CultureManager<'bump>,
     #[arena(default)]
     pub timeline_manager: TimelineManager<'bump>,
+    #[arena(default)]
+    pub estate_manager: EstateManager<'bump>,
     #[arena(default)]
     pub great_power_manager: GreatPowerManager<'bump>,
     #[arena(default)]

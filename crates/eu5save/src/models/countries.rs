@@ -2,7 +2,10 @@ use crate::Eu5Date;
 use crate::models::GoodAmounts;
 use crate::models::ReligionId;
 use crate::models::bstr::BStr;
-use crate::models::{CharacterId, Color, LocationId, de::Maybe};
+use crate::models::{
+    CharacterId, Color, LocationId,
+    de::{Maybe, deserialize_pairs_opt},
+};
 use arena_serde::{ArenaDeserialize, ArenaSeed};
 use serde::{
     Deserialize, Deserializer,
@@ -252,6 +255,35 @@ pub struct Government<'bump> {
     pub regency_start_date: Option<Eu5Date>,
 }
 
+/// What a country pays for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ArenaDeserialize)]
+pub enum MaintenanceKind {
+    #[arena(rename = "CourtMaintenance")]
+    Court,
+    /// Regiments, without mercenaries.
+    #[arena(rename = "ArmyMaintenance")]
+    Army,
+    #[arena(rename = "NavyMaintenance")]
+    Navy,
+    #[arena(rename = "FortMaintenance")]
+    Fort,
+    #[arena(rename = "CulturalMaintenance")]
+    Cultural,
+    #[arena(rename = "DiplomaticMaintenance")]
+    Diplomatic,
+    #[arena(rename = "FoodMaintenance")]
+    Food,
+    #[arena(rename = "ColonialMaintenance")]
+    Colonial,
+    #[arena(rename = "ExplorationMaintenance")]
+    Exploration,
+    /// Buildings, the sum of [`models::Building::upkeep`](crate::models::Building::upkeep).
+    #[arena(rename = "UpkeepMaintenance")]
+    Buildings,
+    #[arena(other)]
+    Other,
+}
+
 #[derive(Debug, Clone, ArenaDeserialize)]
 pub struct Country<'bump> {
     pub country_name: CountryName<'bump>,
@@ -295,8 +327,20 @@ pub struct Country<'bump> {
     /// Added in 1.4.
     #[arena(default)]
     pub last_months_tariff_income: f64,
+    /// The profit of all trades in a month less their costs, in ducats. It can
+    /// be negative. Income has it only when it is positive.
+    ///
+    /// 0 when the save omits it, which is a country without trade. Some 1.3
+    /// saves omit it for every country.
     #[arena(default)]
     pub monthly_trade_balance: f64,
+    /// What the country spent in the last closed month by kind, in ducats. A
+    /// kind that cost nothing is left out. `economy.expense` also has costs
+    /// that no kind covers, such as interest and payments to an overlord.
+    ///
+    /// Added in 1.4.
+    #[arena(default, deserialize_with = "deserialize_pairs_opt")]
+    pub last_month_maintenance: Option<&'bump [(MaintenanceKind, f64)]>,
     #[arena(default)]
     pub monthly_trade_value: f64,
     #[arena(default)]

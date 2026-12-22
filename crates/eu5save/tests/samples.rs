@@ -3,8 +3,9 @@ use eu5save::{
     BasicTokenResolver, Eu5BinaryDeserialization, Eu5File, Eu5Melt, Eu5TextMelt, MeltOptions,
     ReaderAt, SaveDataKind, SaveResolver,
     models::{
-        CountryId, CountryName, DiplomaticRelationKind, Gamestate, GoodAmounts, WarLossCause,
-        WarSide, ZipPrelude,
+        CountryId, CountryName, DiplomaticRelationKind, Gamestate, GoodAmounts, IntegrationState,
+        LocationIntegration, MaintenanceKind, PopulationChangeCause, WarLossCause, WarSide,
+        ZipPrelude,
     },
 };
 use highway::HighwayHash;
@@ -764,12 +765,97 @@ fn assert_wars(save: &Gamestate<'_>) {
     assert!(civil_wars > 0);
 }
 
+/// Since 1.2, the parts of a figure add up to it.
+fn assert_ledgers(save: &Gamestate<'_>) {
+    let assert_sum = |parts: f64, total: f64, what: &str| {
+        assert!((parts - total).abs() < 1e-3, "{what}: {parts} != {total}");
+    };
+
+    let mut paid: HashMap<CountryId, f64> = HashMap::new();
+    for estate in save.estate_manager.database {
+        *paid.entry(estate.country).or_default() += estate.paid_taxes.unwrap_or_default();
+    }
+    let mut owners = HashSet::new();
+    let (mut owned, mut cores, mut integrating) = (0, 0, 0);
+    for entry in save.locations.iter() {
+        let location = entry.location();
+        if location.owner.is_dummy() {
+            continue;
+        }
+        owners.insert(location.owner);
+        owned += 1;
+        cores += usize::from(location.cores.contains(&location.owner));
+        let sum = |parts: &[(_, f64)]| parts.iter().map(|(_, x)| x).sum::<f64>();
+        assert_sum(sum(location.estate_tax), location.tax, "tax base");
+        let wealth = location.estate_possible_tax.unwrap_or_default();
+        assert_sum(sum(wealth), location.possible_tax, "wealth");
+
+        assert!(location.previous_owner.is_some());
+        assert!(location.last_owner_change.unwrap() <= save.metadata.date);
+        integrating += location
+            .integration
+            .iter()
+            .filter(|x| x.state == IntegrationState::Conquered && x.progress.is_some())
+            .count();
+        let owner = |x: &&LocationIntegration| x.country == location.owner;
+        assert_eq!(location.integration.iter().filter(owner).count(), 1);
+
+        if let Some(stats) = &location.population.pop_stats {
+            let births = stats
+                .changes
+                .iter()
+                .filter(|x| x.cause == PopulationChangeCause::Reproduction)
+                .map(|x| x.change)
+                .sum();
+            let expected = location.population.changes.reproduction.total();
+            assert_sum(births, expected, "births");
+        }
+    }
+    assert!(cores * 2 > owned, "{cores} of {owned} are cores");
+    assert!(integrating > 0);
+    for id in owners {
+        let country = save.countries.get_entry(id).unwrap();
+        let income = country.data().unwrap().last_months_tax_income;
+        assert_sum(paid[&id], income, "tax income");
+    }
+}
+
 fn assert_ironman_1_2(save: &Gamestate<'_>) {
     assert_dynamic_countries(save);
     assert_diplomacy(save);
     assert_rulers(save);
     assert_trades(save);
     assert_wars(save);
+    assert_ledgers(save);
+}
+
+/// Since 1.4, countries record their expenses by kind. Buildings add up to
+/// their kind, but for the prices, which are those of another day.
+fn assert_milan_1_4_expenses(save: &Gamestate<'_>) {
+    let mut upkeep: HashMap<CountryId, f64> = HashMap::new();
+    for building in save.building_manager.database.iter() {
+        assert!(building.upkeep.is_none() || building.last_months_profit.is_none());
+        *upkeep.entry(building.owner).or_default() += building.upkeep.unwrap_or_default();
+    }
+    let recorded: Vec<_> = save
+        .countries
+        .iter()
+        .filter_map(|entry| {
+            let kinds = entry.data()?.last_month_maintenance?;
+            assert!(kinds.iter().all(|(x, _)| *x != MaintenanceKind::Other));
+            let (_, cost) = kinds.iter().find(|x| x.0 == MaintenanceKind::Buildings)?;
+            (*cost > 100.0).then_some((entry.id(), *cost))
+        })
+        .collect();
+    assert!(recorded.len() > 10);
+    let close = recorded
+        .iter()
+        .filter(|(id, cost)| {
+            let upkeep = upkeep.get(id).copied().unwrap_or_default();
+            (upkeep / cost - 1.0).abs() < 0.05
+        })
+        .count();
+    assert!(close * 10 >= recorded.len() * 9, "{close} are close");
 }
 
 fn assert_milan_1_4(save: &Gamestate<'_>) {
@@ -779,6 +865,8 @@ fn assert_milan_1_4(save: &Gamestate<'_>) {
     assert_rulers(save);
     assert_trades(save);
     assert_wars(save);
+    assert_ledgers(save);
+    assert_milan_1_4_expenses(save);
     assert_milan_1_4_buildings(save);
     assert_ledger_tax_and_trade_income(save);
     assert_milan_1_4_production(save);

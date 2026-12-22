@@ -103,6 +103,19 @@ where
     })
 }
 
+/// [`deserialize_pairs`] for a field that a save may omit.
+pub fn deserialize_pairs_opt<'bump, 'de, D, K, V>(
+    deserializer: D,
+    allocator: &'bump arena_serde::Arena,
+) -> Result<Option<Pairs<'bump, K, V>>, D::Error>
+where
+    D: Deserializer<'de>,
+    K: ArenaDeserialize<'bump> + 'bump,
+    V: ArenaDeserialize<'bump> + 'bump,
+{
+    deserialize_pairs(deserializer, allocator).map(Some)
+}
+
 pub fn deserialize_vec_pair_arena_required<'bump, 'de, D, K, V>(
     deserializer: D,
     allocator: &'bump arena_serde::Arena,

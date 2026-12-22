@@ -1,7 +1,10 @@
 use crate::{
     Eu5Date,
     models::{
-        self, MarketId, PopulationType, ReligionId, countries::CountryId, countries::CountryTag,
+        self, EstateKind, MarketId, PopulationType, ReligionId,
+        countries::CountryId,
+        countries::CountryTag,
+        de::{deserialize_pairs, deserialize_pairs_opt, deserialize_vec_capacity},
     },
 };
 use arena_serde::{ArenaDeserialize, ArenaSeed};
@@ -107,6 +110,26 @@ pub struct Location<'bump> {
     pub owner: CountryId,
     #[arena(default)]
     pub controller: CountryId,
+    /// The owner before the last change of owner. The same as `owner` when no
+    /// other country had the location before. The country can be gone from the
+    /// save.
+    pub previous_owner: Option<CountryId>,
+    /// The date that `owner` took the location, or the start of the campaign.
+    ///
+    /// Every version records this and `previous_owner`, and unlike
+    /// `ownership_history` they include the changes of civil wars and revolts.
+    pub last_owner_change: Option<Eu5Date>,
+    /// The countries that have a core on the location, mostly one.
+    #[arena(default, deserialize_with = "deserialize_vec_capacity::<_, _, 1>")]
+    pub cores: &'bump [CountryId],
+    /// How far each country has integrated the location. The owner has one
+    /// entry, and earlier owners can keep theirs.
+    #[arena(
+        default,
+        alias = "integration_data",
+        deserialize_with = "deserialize_vec_capacity::<_, _, 1>"
+    )]
+    pub integration: &'bump [LocationIntegration],
     pub religion: Option<ReligionId>,
     #[arena(default)]
     pub control: f64, // 0.0 to 1.0
@@ -127,20 +150,56 @@ pub struct Location<'bump> {
     pub proximity: f64, // 0.0 to 100.0
     #[arena(default)]
     pub local_proximity_propagation: f64,
+    /// The tax base: what can be taxed each month after control, in ducats.
     #[arena(default)]
     pub tax: f64,
+    /// `tax` by estate. Empty where control is 0.
+    #[arena(default, deserialize_with = "deserialize_pairs")]
+    pub estate_tax: &'bump [(EstateKind, f64)],
+    /// The wealth: what could be taxed each month at full control, in ducats.
     #[arena(default)]
     pub possible_tax: f64,
+    /// `possible_tax` by estate. `None` when the save omits it, as 1.0 does for
+    /// every location and later versions do where there is no wealth.
+    #[arena(default, deserialize_with = "deserialize_pairs_opt")]
+    pub estate_possible_tax: Option<&'bump [(EstateKind, f64)]>,
     pub raw_material: Option<models::GoodName<'bump>>,
     #[arena(default)]
     pub rank: LocationRank,
-    /// Every owner the location has had, in date order. The `owner` field above
-    /// is the current owner, and this is the historical source for a map at a
-    /// past date.
+    /// The owners that the location has had since 1.4, in date order. The
+    /// `owner` field above is the current owner, and this is the historical
+    /// source for a map at a past date. Most changes made by a civil war or a
+    /// revolt are missing.
     #[arena(default)]
     pub ownership_history: &'bump [LocationOwnership<'bump>],
     /// Key of the location's province in [`models::Gamestate::provinces`].
     pub province: Option<u32>,
+}
+
+/// One entry of [`Location::integration`].
+#[derive(Debug, Clone, Copy, PartialEq, ArenaDeserialize)]
+pub struct LocationIntegration {
+    #[arena(default, alias = "integration_owner")]
+    pub country: CountryId,
+    #[arena(alias = "integration")]
+    pub state: IntegrationState,
+    /// 0.0 to 100.0. The way out of [`IntegrationState::Conquered`]. It means
+    /// nothing in the other states. The game omits a progress of 0, so a
+    /// conquered location without one is at 0, such as one just taken.
+    #[arena(alias = "integration_progress")]
+    pub progress: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ArenaDeserialize)]
+#[arena(rename_all = "snake_case")]
+pub enum IntegrationState {
+    Conquered,
+    Integrated,
+    Core,
+    Colonized,
+    None,
+    #[arena(other)]
+    Other,
 }
 
 /// One entry of a [`Location::ownership_history`].
