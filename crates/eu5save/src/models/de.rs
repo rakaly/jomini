@@ -1,8 +1,10 @@
+mod entries;
 mod maybe;
 mod slot;
 mod vec_capacity;
 mod vec_pair;
 
+pub use entries::*;
 pub use maybe::*;
 pub use slot::*;
 pub use vec_capacity::*;

@@ -1,6 +1,10 @@
 use crate::{
     Eu5Date,
-    models::{CountryId, LocationId, bstr::BStr, de::Maybe},
+    models::{
+        CountryId, LocationId,
+        bstr::BStr,
+        de::{Maybe, slot_position},
+    },
 };
 use arena_serde::{ArenaDeserialize, ArenaSeed};
 use serde::de::value::MapAccessDeserializer;
@@ -25,6 +29,10 @@ impl<'bump> CharacterDatabase<'bump> {
     /// Returns an iterator over all characters in the database
     pub fn iter(&self) -> impl Iterator<Item = &Character<'bump>> {
         self.values.iter().filter_map(|x| x.as_ref())
+    }
+
+    pub fn get(&self, id: CharacterId) -> Option<&Character<'bump>> {
+        self.values[slot_position(self.ids, id, id.value())?].as_ref()
     }
 }
 

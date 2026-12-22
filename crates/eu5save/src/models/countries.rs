@@ -1,7 +1,8 @@
+use crate::Eu5Date;
 use crate::models::GoodAmounts;
 use crate::models::ReligionId;
 use crate::models::bstr::BStr;
-use crate::models::{Color, LocationId, de::Maybe};
+use crate::models::{CharacterId, Color, LocationId, de::Maybe};
 use arena_serde::{ArenaDeserialize, ArenaSeed};
 use serde::{
     Deserialize, Deserializer,
@@ -226,6 +227,31 @@ impl<'bump> Default for CountryEconomy<'bump> {
     }
 }
 
+/// Who rules a country. The ruler of a union or a fiefdom can belong to another
+/// country in the character record, so look up the character from here.
+///
+/// A country without land can keep an heir or a regent that the character
+/// database no longer has.
+#[derive(Debug, Clone, Default, ArenaDeserialize)]
+pub struct Government<'bump> {
+    /// `None` during a regency, except an `expedition_regency`: the ruler is
+    /// away but keeps the reign while the regent governs.
+    /// [`models::RulerTerm`](crate::models::RulerTerm) has the start of the
+    /// reign.
+    pub ruler: Option<CharacterId>,
+    /// `None` for most republics and for a ruler without an heir.
+    pub heir: Option<CharacterId>,
+    /// The kind of the regency that runs now, such as `consort_regency`.
+    pub regency: Option<BStr<'bump>>,
+    /// The character that governs during a regency.
+    #[arena(alias = "active_regent")]
+    pub regent: Option<CharacterId>,
+    /// The start of the latest regency. The save keeps it after a regency
+    /// ends, so check `regency` first.
+    #[arena(alias = "start_regency_date")]
+    pub regency_start_date: Option<Eu5Date>,
+}
+
 #[derive(Debug, Clone, ArenaDeserialize)]
 pub struct Country<'bump> {
     pub country_name: CountryName<'bump>,
@@ -236,6 +262,12 @@ pub struct Country<'bump> {
     #[arena(default)]
     pub flag: Option<BStr<'bump>>,
     pub capital: Option<LocationId>,
+    /// Whether the game made the country during play. The form of its tag does
+    /// not tell.
+    #[arena(default, alias = "dyn")]
+    pub dynamic: bool,
+    #[arena(default)]
+    pub government: Government<'bump>,
     #[arena(default)]
     pub historical_population: &'bump [f64],
     #[arena(default)]

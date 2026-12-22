@@ -6,11 +6,14 @@ mod countries;
 mod culture_manager;
 mod de;
 mod diplomacy_manager;
+mod great_power_manager;
+mod international_organization_manager;
 mod loan_manager;
 mod locations;
 mod market_manager;
 mod population;
 mod religion_manager;
+mod ruler_term_manager;
 mod subunit_manager;
 mod timeline_manager;
 mod trade_manager;
@@ -25,11 +28,14 @@ pub use color::Color;
 pub use countries::*;
 pub use culture_manager::*;
 pub use diplomacy_manager::*;
+pub use great_power_manager::*;
+pub use international_organization_manager::*;
 pub use loan_manager::*;
 pub use locations::*;
 pub use market_manager::*;
 pub use population::*;
 pub use religion_manager::*;
+pub use ruler_term_manager::*;
 pub use subunit_manager::*;
 pub use timeline_manager::*;
 pub use trade_manager::*;
@@ -107,6 +113,12 @@ pub struct Gamestate<'bump> {
     pub culture_manager: CultureManager<'bump>,
     #[arena(default)]
     pub timeline_manager: TimelineManager<'bump>,
+    #[arena(default)]
+    pub great_power_manager: GreatPowerManager<'bump>,
+    #[arena(default)]
+    pub international_organization_manager: InternationalOrganizationManager<'bump>,
+    #[arena(default, alias = "rulerterm_manager")]
+    pub ruler_term_manager: RulerTermManager<'bump>,
 }
 
 #[derive(Debug, ArenaDeserialize)]

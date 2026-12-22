@@ -570,6 +570,81 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
     }
 }
 
+/// The open term of a country names its ruler, and the character is there.
+fn assert_rulers(save: &Gamestate<'_>) {
+    let mut terms: HashMap<CountryId, Vec<_>> = HashMap::new();
+    for term in save.ruler_term_manager.database {
+        if let (Some(country), Some(ruler), None) = (term.country, term.ruler, term.end_date) {
+            assert!(term.start_date.is_some());
+            terms.entry(country).or_default().push(ruler);
+        }
+    }
+
+    let landed: HashSet<_> = save.locations.iter().map(|e| e.location().owner).collect();
+    let (mut rulers, mut heirs, mut regencies) = (0, 0, 0);
+    for entry in save.countries.iter() {
+        if let Some(government) = entry.data().map(|x| &x.government)
+            && let Some(regency) = government.regency
+        {
+            regencies += 1;
+            assert!(government.regent.is_some());
+            assert!(government.regency_start_date.unwrap() <= save.metadata.date);
+            let away = regency.to_str() == "expedition_regency";
+            assert_eq!(government.ruler.is_some(), away);
+        }
+        let heir = entry.data().and_then(|x| x.government.heir);
+        if let Some(heir) = heir.filter(|_| landed.contains(&entry.id())) {
+            heirs += 1;
+            assert!(save.character_db.database.get(heir).is_some());
+        }
+        let Some(ruler) = entry.data().and_then(|x| x.government.ruler) else {
+            continue;
+        };
+        rulers += 1;
+        assert_eq!(terms.get(&entry.id()), Some(&vec![ruler]));
+        assert!(save.character_db.database.get(ruler).is_some());
+    }
+    assert!(rulers > 0);
+    assert!(heirs > 0);
+    assert!(regencies > 0);
+
+    let mut led = 0;
+    for union in save.international_organization_manager.unions() {
+        if let Some(leader) = union.leader() {
+            led += 1;
+            assert!(union.members.iter().any(|(member, _)| *member == leader));
+        }
+    }
+    assert!(led > 0);
+}
+
+/// Late in a campaign there is a hegemon of every kind, each a great power.
+fn assert_hegemons(save: &Gamestate<'_>) {
+    let great_powers = &save.great_power_manager;
+    let hegemons = great_powers.hegemons;
+    for hegemon in [
+        hegemons.economic,
+        hegemons.naval,
+        hegemons.military,
+        hegemons.diplomatic,
+        hegemons.cultural,
+    ] {
+        let hegemon = hegemon.expect("a hegemon");
+        let country = hegemon.country;
+        assert!(great_powers.members.iter().any(|x| x.country == country));
+        let dated = save.metadata.version.minor > 0;
+        assert_eq!(hegemon.start_date.is_some(), dated);
+    }
+}
+
+/// The game made some of the countries during play, but not most.
+fn assert_dynamic_countries(save: &Gamestate<'_>) {
+    let countries = save.countries.iter().filter_map(|entry| entry.data());
+    let (dynamic, others): (Vec<_>, Vec<_>) = countries.partition(|x| x.dynamic);
+    assert!(!dynamic.is_empty());
+    assert!(dynamic.len() < others.len());
+}
+
 /// Every kind of relation is there, and the subjects that are being annexed
 /// are subjects.
 fn assert_diplomacy(save: &Gamestate<'_>) {
@@ -624,12 +699,17 @@ fn assert_trades(save: &Gamestate<'_>) {
 }
 
 fn assert_ironman_1_2(save: &Gamestate<'_>) {
+    assert_dynamic_countries(save);
     assert_diplomacy(save);
+    assert_rulers(save);
     assert_trades(save);
 }
 
 fn assert_milan_1_4(save: &Gamestate<'_>) {
+    assert_hegemons(save);
+    assert_dynamic_countries(save);
     assert_diplomacy(save);
+    assert_rulers(save);
     assert_trades(save);
     assert_milan_1_4_buildings(save);
     assert_ledger_tax_and_trade_income(save);
@@ -654,8 +734,11 @@ fn assert_estimated_tax_and_trade_income(save: &Gamestate<'_>) {
 }
 
 fn assert_clandeboye_1_0(save: &Gamestate<'_>) {
+    assert_hegemons(save);
+    assert_dynamic_countries(save);
     assert_diplomacy(save);
     assert_estimated_tax_and_trade_income(save);
+    assert_rulers(save);
     assert_trades(save);
 }
 

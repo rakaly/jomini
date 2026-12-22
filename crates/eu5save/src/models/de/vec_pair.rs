@@ -51,6 +51,58 @@ where
     })
 }
 
+type Pairs<'bump, K, V> = &'bump [(K, V)];
+
+/// Deserializes a map, `{ a=1 b=2 }`, to a slice of pairs.
+///
+/// The slice has no spare capacity, as the pairs are collected outside of the
+/// arena first. This is for small maps that a save has many of.
+pub fn deserialize_pairs<'bump, 'de, D, K, V>(
+    deserializer: D,
+    allocator: &'bump arena_serde::Arena,
+) -> Result<Pairs<'bump, K, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    K: ArenaDeserialize<'bump> + 'bump,
+    V: ArenaDeserialize<'bump> + 'bump,
+{
+    struct PairsVisitor<'bump, K, V> {
+        allocator: &'bump arena_serde::Arena,
+        marker: PhantomData<(K, V)>,
+    }
+
+    impl<'bump, 'de, K, V> de::Visitor<'de> for PairsVisitor<'bump, K, V>
+    where
+        K: ArenaDeserialize<'bump> + 'bump,
+        V: ArenaDeserialize<'bump> + 'bump,
+    {
+        type Value = Pairs<'bump, K, V>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a map containing key value tuples")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: de::MapAccess<'de>,
+        {
+            let mut pairs = Vec::new();
+            while let Some(pair) = map.next_entry_seed(
+                ArenaSeed::new(self.allocator),
+                ArenaSeed::new(self.allocator),
+            )? {
+                pairs.push(pair);
+            }
+            Ok(self.allocator.alloc_slice_fill_iter(pairs))
+        }
+    }
+
+    deserializer.deserialize_map(PairsVisitor {
+        allocator,
+        marker: PhantomData,
+    })
+}
+
 pub fn deserialize_vec_pair_arena_required<'bump, 'de, D, K, V>(
     deserializer: D,
     allocator: &'bump arena_serde::Arena,
