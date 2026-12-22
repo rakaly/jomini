@@ -570,7 +570,37 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
     }
 }
 
+/// Each trade has one owner and joins two markets, and the trades add up to
+/// what markets got by trade.
+fn assert_trades(save: &Gamestate<'_>) {
+    let mut moved = 0.0;
+    for trade in save.trade_manager.database.iter() {
+        let path = trade.path.expect("a path");
+        let path = save.trade_path_manager.database.get(path).unwrap();
+        assert!(trade.owner.is_some() != path.country.is_some());
+        assert!(save.trade_path_manager.database.trader(trade).is_some());
+        assert!(save.market_manager.get(path.from).is_some());
+        assert!(save.market_manager.get(path.to).is_some());
+        moved += trade.effect;
+    }
+    let supplied: f64 = save
+        .market_manager
+        .database
+        .iter()
+        .flat_map(|market| market.goods)
+        .flat_map(|good| good.supplied)
+        .filter(|(source, _)| source.to_str() == "Trade")
+        .map(|(_, amount)| amount)
+        .sum();
+    assert!((moved / supplied - 1.0).abs() < 0.02, "{moved} {supplied}");
+}
+
+fn assert_ironman_1_2(save: &Gamestate<'_>) {
+    assert_trades(save);
+}
+
 fn assert_milan_1_4(save: &Gamestate<'_>) {
+    assert_trades(save);
     assert_milan_1_4_buildings(save);
     assert_ledger_tax_and_trade_income(save);
     assert_milan_1_4_production(save);
@@ -593,6 +623,11 @@ fn assert_estimated_tax_and_trade_income(save: &Gamestate<'_>) {
     }
 }
 
+fn assert_clandeboye_1_0(save: &Gamestate<'_>) {
+    assert_estimated_tax_and_trade_income(save);
+    assert_trades(save);
+}
+
 #[rstest]
 #[case("ironman-1.0.eu5", None)]
 #[case(
@@ -601,10 +636,13 @@ fn assert_estimated_tax_and_trade_income(save: &Gamestate<'_>) {
 )]
 #[case(
     "Clandeboye.eu5",
-    Some(assert_estimated_tax_and_trade_income as GamestateAssertions)
+    Some(assert_clandeboye_1_0 as GamestateAssertions)
 )]
 #[case("mp_cas_1374_03_06.eu5", None)]
-#[case("SP_ironman_95ff2d32-01d9-446a-98bb-9eec434606a5.eu5", None)]
+#[case(
+    "SP_ironman_95ff2d32-01d9-446a-98bb-9eec434606a5.eu5",
+    Some(assert_ironman_1_2 as GamestateAssertions)
+)]
 #[case("SP_ironman_aa80180a-6b96-4666-a3f2-5d4587b0751e.eu5", None)]
 #[case(
     "SP_MLO_1617_04_01_166d38a1-bffb-4182-9e37-9540b0c2ac4f.eu5",

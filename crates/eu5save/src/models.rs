@@ -101,6 +101,8 @@ pub struct Gamestate<'bump> {
     pub subunit_manager: SubUnitManager<'bump>,
     pub loan_manager: LoanManager<'bump>,
     pub trade_manager: TradeManager<'bump>,
+    #[arena(default)]
+    pub trade_path_manager: TradePathManager<'bump>,
     pub religion_manager: ReligionManager<'bump>,
     pub culture_manager: CultureManager<'bump>,
     #[arena(default)]
