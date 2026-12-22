@@ -2,7 +2,7 @@ use arena_serde::ArenaDeserialize;
 use eu5save::{
     BasicTokenResolver, Eu5BinaryDeserialization, Eu5File, Eu5Melt, Eu5TextMelt, MeltOptions,
     ReaderAt, SaveDataKind, SaveResolver,
-    models::{CountryId, Gamestate, GoodAmounts, ZipPrelude},
+    models::{CountryId, DiplomaticRelationKind, Gamestate, GoodAmounts, ZipPrelude},
 };
 use highway::HighwayHash;
 use jomini::binary::TokenResolver;
@@ -570,6 +570,34 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
     }
 }
 
+/// Every kind of relation is there, and the subjects that are being annexed
+/// are subjects.
+fn assert_diplomacy(save: &Gamestate<'_>) {
+    let diplomacy = &save.diplomacy_manager;
+    for kind in [
+        DiplomaticRelationKind::Alliance,
+        DiplomaticRelationKind::Guarantee,
+    ] {
+        assert!(diplomacy.relations().any(|x| x.kind == kind), "{kind:?}");
+    }
+    assert!(diplomacy.entries().any(|x| !x.rivals.is_empty()));
+
+    assert!(diplomacy.royal_marriages().len() > 0);
+    for marriage in diplomacy.royal_marriages() {
+        assert_ne!(marriage.first, marriage.second);
+        assert!(!marriage.first.is_dummy() && !marriage.second.is_dummy());
+    }
+
+    let subjects: HashSet<_> = diplomacy
+        .dependencies()
+        .map(|x| (x.first, x.second))
+        .collect();
+    assert!(diplomacy.annexations().len() > 0);
+    for annexation in diplomacy.annexations() {
+        assert!(subjects.contains(&(annexation.overlord, annexation.subject)));
+    }
+}
+
 /// Each trade has one owner and joins two markets, and the trades add up to
 /// what markets got by trade.
 fn assert_trades(save: &Gamestate<'_>) {
@@ -596,10 +624,12 @@ fn assert_trades(save: &Gamestate<'_>) {
 }
 
 fn assert_ironman_1_2(save: &Gamestate<'_>) {
+    assert_diplomacy(save);
     assert_trades(save);
 }
 
 fn assert_milan_1_4(save: &Gamestate<'_>) {
+    assert_diplomacy(save);
     assert_trades(save);
     assert_milan_1_4_buildings(save);
     assert_ledger_tax_and_trade_income(save);
@@ -624,6 +654,7 @@ fn assert_estimated_tax_and_trade_income(save: &Gamestate<'_>) {
 }
 
 fn assert_clandeboye_1_0(save: &Gamestate<'_>) {
+    assert_diplomacy(save);
     assert_estimated_tax_and_trade_income(save);
     assert_trades(save);
 }
