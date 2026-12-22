@@ -2,7 +2,10 @@ use arena_serde::ArenaDeserialize;
 use eu5save::{
     BasicTokenResolver, Eu5BinaryDeserialization, Eu5File, Eu5Melt, Eu5TextMelt, MeltOptions,
     ReaderAt, SaveDataKind, SaveResolver,
-    models::{CountryId, DiplomaticRelationKind, Gamestate, GoodAmounts, ZipPrelude},
+    models::{
+        CountryId, CountryName, DiplomaticRelationKind, Gamestate, GoodAmounts, WarLossCause,
+        WarSide, ZipPrelude,
+    },
 };
 use highway::HighwayHash;
 use jomini::binary::TokenResolver;
@@ -698,11 +701,75 @@ fn assert_trades(save: &Gamestate<'_>) {
     assert!((moved / supplied - 1.0).abs() < 0.02, "{moved} {supplied}");
 }
 
+/// Since 1.2, the losses of a side are those of its participants, and the
+/// ships among them are those that the battles of the war sank. The name of a
+/// civil war tells the country that it is in.
+fn assert_wars(save: &Gamestate<'_>) {
+    let mut ships = 0.0;
+    let mut civil_wars = 0;
+    for (id, war) in save.war_manager.database.iter_with_id() {
+        let name = war.name.as_ref().expect("a name");
+        if name.template.to_str() == "CIVIL_WAR_NAME" {
+            civil_wars += 1;
+            let Some(CountryName::Object(rebels)) = &name.first else {
+                panic!("{id:?} has no rebels")
+            };
+            assert!(rebels.bases.base.is_some(), "{id:?}");
+            assert!(rebels.override_adj.is_some(), "{id:?}");
+        }
+        for (side, losses) in [
+            (WarSide::Attacker, war.attacker_losses),
+            (WarSide::Defender, war.defender_losses),
+        ] {
+            let mut expected = HashMap::new();
+            for loss in war
+                .participants
+                .iter()
+                .filter(|x| x.side() == Some(side))
+                .flat_map(|x| x.history)
+                .filter_map(|x| x.joined.as_ref()?.losses)
+                .flatten()
+            {
+                *expected.entry((loss.unit, loss.cause)).or_insert(0) += loss.amount;
+            }
+            let losses = losses.expect("losses of the side");
+            let actual: HashMap<_, _> = losses
+                .iter()
+                .map(|x| ((x.unit, x.cause), x.amount))
+                .collect();
+            assert_eq!(actual, expected, "{id:?} {side:?}");
+
+            let sunk: i32 = losses
+                .iter()
+                .filter(|x| x.unit.is_ship() && x.cause == WarLossCause::Battle)
+                .map(|x| x.amount)
+                .sum();
+            let in_battles: f64 = war
+                .battles
+                .iter()
+                .map(|battle| {
+                    let units = if battle.attacker_side() == Some(side) {
+                        &battle.attacker
+                    } else {
+                        &battle.defender
+                    };
+                    units.losses.ships()
+                })
+                .sum();
+            assert_eq!(f64::from(sunk), in_battles, "{id:?} {side:?}");
+            ships += in_battles;
+        }
+    }
+    assert!(ships > 0.0);
+    assert!(civil_wars > 0);
+}
+
 fn assert_ironman_1_2(save: &Gamestate<'_>) {
     assert_dynamic_countries(save);
     assert_diplomacy(save);
     assert_rulers(save);
     assert_trades(save);
+    assert_wars(save);
 }
 
 fn assert_milan_1_4(save: &Gamestate<'_>) {
@@ -711,6 +778,7 @@ fn assert_milan_1_4(save: &Gamestate<'_>) {
     assert_diplomacy(save);
     assert_rulers(save);
     assert_trades(save);
+    assert_wars(save);
     assert_milan_1_4_buildings(save);
     assert_ledger_tax_and_trade_income(save);
     assert_milan_1_4_production(save);

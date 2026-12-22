@@ -6,7 +6,7 @@ use crate::models::{CharacterId, Color, LocationId, de::Maybe};
 use arena_serde::{ArenaDeserialize, ArenaSeed};
 use serde::{
     Deserialize, Deserializer,
-    de::{self, DeserializeSeed, IgnoredAny, value::MapAccessDeserializer},
+    de::{self, DeserializeSeed, value::MapAccessDeserializer},
 };
 use std::ops::IndexMut;
 use std::{collections::HashMap, fmt, num::NonZeroU32, ops::Index};
@@ -398,7 +398,7 @@ impl Country<'_> {
 ///    }
 /// }
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CountryName<'bump> {
     Tag(BStr<'bump>),
     Object(CountryNameObject<'bump>),
@@ -416,7 +416,7 @@ impl<'bump> CountryName<'bump> {
 }
 
 /// The `key` map inside a `country_name` object, e.g. `key={ "Adjective"="YMT_ADJ" }`.
-#[derive(Debug, Clone, Default, ArenaDeserialize)]
+#[derive(Debug, Clone, PartialEq, Default, ArenaDeserialize)]
 pub struct CountryNameKeys<'bump> {
     #[arena(default, alias = "Adjective")]
     pub adjective: Option<BStr<'bump>>,
@@ -434,15 +434,12 @@ impl<'bump> CountryNameKeys<'bump> {
 ///
 /// `Base` can also be a full country-name object (e.g. `Base={ name="ASK" override_name=... }`);
 /// in that case the inner `name` field is extracted as the base tag.
-#[derive(Debug, Clone, Default, ArenaDeserialize)]
+#[derive(Debug, Clone, PartialEq, Default, ArenaDeserialize)]
 pub struct CountryNameBases<'bump> {
     #[arena(default, alias = "Base", deserialize_with = "deserialize_base")]
     pub base: Option<BStr<'bump>>,
 }
 
-/// Accepts a bare tag string or a `{ name=... }` country-name object as a base tag.
-/// Returns the name field of the object, or the string itself.
-/// Sequences (binary-encoding of objects) are drained and return `None`.
 fn deserialize_base<'de, 'bump, D>(
     deserializer: D,
     allocator: &'bump arena_serde::Arena,
@@ -450,44 +447,24 @@ fn deserialize_base<'de, 'bump, D>(
 where
     D: Deserializer<'de>,
 {
-    struct Visitor<'bump>(&'bump arena_serde::Arena);
-    impl<'de, 'bump> de::Visitor<'de> for Visitor<'bump> {
-        type Value = Option<BStr<'bump>>;
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("base tag string or object")
-        }
-        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            Ok(Some(BStr::new(self.0.alloc_slice_copy(v.as_bytes()))))
-        }
-        fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
-            Ok(Some(BStr::new(self.0.alloc_slice_copy(v.as_bytes()))))
-        }
-        fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
-            Ok(Some(BStr::new(self.0.alloc_slice_copy(v))))
-        }
-        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-            let obj =
-                CountryNameObject::deserialize_in_arena(MapAccessDeserializer::new(map), self.0)?;
-            Ok(obj.name)
-        }
-        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            while seq.next_element::<IgnoredAny>()?.is_some() {}
-            Ok(None)
-        }
-    }
-    deserializer.deserialize_any(Visitor(allocator))
+    Ok(
+        match CountryName::deserialize_in_arena(deserializer, allocator)? {
+            CountryName::Tag(tag) => Some(tag),
+            CountryName::Object(obj) => obj.name,
+        },
+    )
 }
 
-#[derive(Debug, Clone, ArenaDeserialize)]
+#[derive(Debug, Clone, PartialEq, ArenaDeserialize)]
 pub struct CountryNameObject<'bump> {
     /// Absent for placeholder countries (e.g. "Paradox Country" which only has a `key`).
     #[arena(default)]
     pub name: Option<BStr<'bump>>,
     /// Localization key (and any template variables) for the display name.
-    #[arena(default, deserialize_with = "deserialize_override")]
+    #[arena(default)]
     pub override_name: Option<CountryNameOverride<'bump>>,
     /// Localization key (and any template variables) for the adjective form.
-    #[arena(default, deserialize_with = "deserialize_override")]
+    #[arena(default)]
     pub override_adj: Option<CountryNameOverride<'bump>>,
     /// String-keyed localization entries such as `"Adjective"="YMT_ADJ"`.
     #[arena(default)]
@@ -498,57 +475,87 @@ pub struct CountryNameObject<'bump> {
 }
 
 /// Loc key plus optional `$VAR$` substitutions for the resolved template.
-#[derive(Debug, Clone, ArenaDeserialize)]
+///
+/// The save has a bare string when there are no substitutions.
+#[derive(Debug, Clone, PartialEq)]
 pub struct CountryNameOverride<'bump> {
     pub key: BStr<'bump>,
-    #[arena(default)]
+    /// The substitutions that have a value. The save can also list every other
+    /// `$VAR$` that a template may use, without one.
     pub variables: &'bump [CountryNameVariable<'bump>],
 }
 
-#[derive(Debug, Clone, ArenaDeserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CountryNameVariable<'bump> {
     pub key: BStr<'bump>,
+    /// A localization key, or a text that needs no localization, such as the
+    /// number in `value={ key="0" text=no }`. A value can have substitutions
+    /// of its own, which are not kept.
     pub value: BStr<'bump>,
 }
 
-/// Accepts a bare string, a `{ key=... variables={...} }` object, or a seq
-/// (binary-encoding variant, which yields `None`).
-fn deserialize_override<'de, 'bump, D>(
-    deserializer: D,
-    allocator: &'bump arena_serde::Arena,
-) -> Result<Option<CountryNameOverride<'bump>>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct Visitor<'bump>(&'bump arena_serde::Arena);
-    impl<'de, 'bump> de::Visitor<'de> for Visitor<'bump> {
-        type Value = Option<CountryNameOverride<'bump>>;
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("string, object with key field, or sequence")
+impl<'bump> ArenaDeserialize<'bump> for CountryNameOverride<'bump> {
+    fn deserialize_in_arena<'de, D>(
+        deserializer: D,
+        allocator: &'bump arena_serde::Arena,
+    ) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(ArenaDeserialize)]
+        struct OverrideBlock<'bump> {
+            key: BStr<'bump>,
+            #[arena(default)]
+            variables: &'bump [VariableBlock<'bump>],
         }
-        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            self.visit_bytes(v.as_bytes())
+
+        // A value is a string or a block with a `key`, just as an override is.
+        #[derive(Debug, ArenaDeserialize)]
+        struct VariableBlock<'bump> {
+            key: BStr<'bump>,
+            value: Option<CountryNameOverride<'bump>>,
         }
-        fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
-            self.visit_bytes(v.as_bytes())
+
+        struct OverrideVisitor<'bump>(&'bump arena_serde::Arena);
+
+        impl<'de, 'bump> de::Visitor<'de> for OverrideVisitor<'bump> {
+            type Value = CountryNameOverride<'bump>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a string or a block with a key")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                self.visit_bytes(v.as_bytes())
+            }
+
+            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
+                Ok(CountryNameOverride {
+                    key: BStr::new(self.0.alloc_slice_copy(v)),
+                    variables: &[],
+                })
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                let block =
+                    OverrideBlock::deserialize_in_arena(MapAccessDeserializer::new(map), self.0)?;
+                let variables = block.variables.iter().filter_map(|x| {
+                    Some(CountryNameVariable {
+                        key: x.key,
+                        value: x.value.as_ref()?.key,
+                    })
+                });
+                Ok(CountryNameOverride {
+                    key: block.key,
+                    variables: bumpalo::collections::Vec::from_iter_in(variables, self.0)
+                        .into_bump_slice(),
+                })
+            }
         }
-        fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
-            Ok(Some(CountryNameOverride {
-                key: BStr::new(self.0.alloc_slice_copy(v)),
-                variables: &[],
-            }))
-        }
-        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-            let obj =
-                CountryNameOverride::deserialize_in_arena(MapAccessDeserializer::new(map), self.0)?;
-            Ok(Some(obj))
-        }
-        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            while seq.next_element::<IgnoredAny>()?.is_some() {}
-            Ok(None)
-        }
+
+        // Binary saves give a block to `visit_map` only when asked for a map.
+        deserializer.deserialize_map(OverrideVisitor(allocator))
     }
-    deserializer.deserialize_any(Visitor(allocator))
 }
 
 #[derive(Debug, Clone, ArenaDeserialize)]
