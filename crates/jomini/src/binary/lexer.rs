@@ -495,7 +495,28 @@ impl Token<'_> {
         wtr.write_all(&num.to_le_bytes())
     }
 
+    fn write_string(
+        mut wtr: impl std::io::Write,
+        id: LexemeId,
+        data: Scalar,
+    ) -> Result<(), std::io::Error> {
+        let data = data.as_bytes();
+        let len = u16::try_from(data.len()).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a binary string holds at most 65535 bytes",
+            )
+        })?;
+        wtr.write_all(&id.0.to_le_bytes())?;
+        wtr.write_all(&len.to_le_bytes())?;
+        wtr.write_all(data)
+    }
+
     /// Write the binary representation of a token to a writer
+    ///
+    /// The token reads back as the same token, though it can be another lexeme
+    /// than the one it came from. A string that is too long for the format,
+    /// over 65535 bytes, is an error.
     ///
     /// ```rust
     /// use jomini::binary::Token;
@@ -526,16 +547,8 @@ impl Token<'_> {
                 wtr.write_all(&LexemeId::BOOL.0.to_le_bytes())?;
                 wtr.write_all(&[if *x { 1u8 } else { 0 }])
             }
-            Token::Quoted(x) => {
-                wtr.write_all(&LexemeId::QUOTED.0.to_le_bytes())?;
-                wtr.write_all(&(x.as_bytes().len() as u16).to_le_bytes())?;
-                wtr.write_all(x.as_bytes())
-            }
-            Token::Unquoted(x) => {
-                wtr.write_all(&LexemeId::UNQUOTED.0.to_le_bytes())?;
-                wtr.write_all(&(x.as_bytes().len() as u16).to_le_bytes())?;
-                wtr.write_all(x.as_bytes())
-            }
+            Token::Quoted(x) => Token::write_string(wtr, LexemeId::QUOTED, *x),
+            Token::Unquoted(x) => Token::write_string(wtr, LexemeId::UNQUOTED, *x),
             Token::F32(x) => {
                 wtr.write_all(&LexemeId::F32.0.to_le_bytes())?;
                 wtr.write_all(x)
@@ -559,10 +572,16 @@ impl Token<'_> {
                 wtr.write_all(&LexemeId::I64.0.to_le_bytes())?;
                 wtr.write_all(&x.to_le_bytes())
             }
-            Token::Lookup(x) => {
-                wtr.write_all(&LexemeId::LOOKUP_U24.0.to_le_bytes())?;
-                wtr.write_all(&x.to_le_bytes()[..3])
-            }
+            Token::Lookup(x) => match x.to_le_bytes() {
+                [head @ .., 0] => {
+                    wtr.write_all(&LexemeId::LOOKUP_U24.0.to_le_bytes())?;
+                    wtr.write_all(&head)
+                }
+                data => {
+                    wtr.write_all(&LexemeId::LOOKUP_U32.0.to_le_bytes())?;
+                    wtr.write_all(&data)
+                }
+            },
             Token::Id(x) => wtr.write_all(&x.to_le_bytes()),
         }
     }
@@ -1244,6 +1263,33 @@ impl<'a> Lexer<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_lookup() {
+        for x in [0, 1, 0xff_ffff, 0x100_0000, 0x0123_4567, u32::MAX] {
+            let mut data = Vec::new();
+            Token::Lookup(x).write(&mut data).unwrap();
+            let mut lexer = Lexer::new(&data);
+            assert_eq!(lexer.read(), Ok(Token::Lookup(x)));
+            assert_eq!(lexer.next(), Ok(None));
+        }
+    }
+
+    #[test]
+    fn write_long_string() {
+        let data = vec![b'a'; usize::from(u16::MAX) + 1];
+        for token in [Token::Quoted as fn(_) -> _, Token::Unquoted] {
+            let mut out = Vec::new();
+            let longest = token(Scalar::new(&data[1..]));
+            longest.write(&mut out).unwrap();
+            assert_eq!(Lexer::new(&out).read(), Ok(longest));
+
+            out.clear();
+            let error = token(Scalar::new(&data)).write(&mut out).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+            assert!(out.is_empty());
+        }
+    }
 
     /// The predicates of an id agree with the token that is read for it.
     #[test]
