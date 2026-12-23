@@ -176,6 +176,8 @@ impl<'a> TokenReader<'a> {
 
     /// Returns the byte position of the data stream that has been processed.
     ///
+    /// The space that ends an unquoted scalar is processed with it.
+    ///
     /// ```rust
     /// use jomini::{Scalar, text::{TokenReader, Token}};
     /// let mut reader = TokenReader::new(&b"date=1444.11.11"[..]);
@@ -329,9 +331,7 @@ impl<'a> TokenReader<'a> {
                             if !is_boundary(*ptr) {
                                 ptr = ptr.add(1);
                             } else {
-                                self.advance_to(window_start, ptr);
-                                self.set_scalar(window_start, ptr);
-                                return Ok(Step::Token(TokenKind::Unquoted));
+                                return Ok(self.finish_unquoted(window_start, window_start, ptr));
                             }
                         }
 
@@ -361,6 +361,26 @@ impl<'a> TokenReader<'a> {
                 },
             };
         }
+    }
+
+    /// Consume an unquoted scalar and, like the fast path, a space after it.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be the boundary within the window that ends the scalar, and
+    /// `start` its first byte.
+    #[inline]
+    unsafe fn finish_unquoted(
+        &mut self,
+        window_start: *const u8,
+        start: *const u8,
+        ptr: *const u8,
+    ) -> Step {
+        unsafe {
+            self.advance_to(window_start, ptr.add(usize::from(*ptr == b' ')));
+            self.set_scalar(start, ptr);
+        }
+        Step::Token(TokenKind::Unquoted)
     }
 
     #[inline(always)]
@@ -459,9 +479,7 @@ impl<'a> TokenReader<'a> {
                                 } else if !is_boundary(*ptr) {
                                     ptr = ptr.add(1);
                                 } else {
-                                    self.advance_to(window_start, ptr);
-                                    self.set_scalar(start_ptr, ptr);
-                                    return Step::Token(TokenKind::Unquoted);
+                                    return self.finish_unquoted(window_start, start_ptr, ptr);
                                 }
                             }
                         }
@@ -554,9 +572,7 @@ impl<'a> TokenReader<'a> {
                                 let carry_over = end.offset_from(start_ptr) as usize;
                                 return Step::Refill(ParseState::Unquoted, carry_over, carry_over);
                             } else if is_boundary(*ptr) {
-                                self.advance_to(window_start, ptr);
-                                self.set_scalar(start_ptr, ptr);
-                                return Step::Token(TokenKind::Unquoted);
+                                return self.finish_unquoted(window_start, start_ptr, ptr);
                             }
                         }
                     }
@@ -1382,6 +1398,26 @@ mod test {
             max: 1,
         });
         assert_eq!(collect(reader).unwrap().len(), 0);
+    }
+
+    /// The position after a token doesn't depend on how the data arrives.
+    #[test]
+    fn test_position_in_short_reads() {
+        let data = b"abc d ef _g @h @[i] \xe8 j\tk=l{m }\"n\" o";
+        let positions = |mut reader: TokenReader| {
+            let mut positions = Vec::new();
+            while reader.next().unwrap().is_some() {
+                positions.push(reader.position());
+            }
+            positions
+        };
+
+        let expected = positions(TokenReader::from_slice(data));
+        assert_eq!(expected[..3], [4, 6, 9]);
+        for max in 1..=data.len() {
+            let reader = TokenReader::from_reader_with_buf(ShortReads { data, max }, vec![0; 8]);
+            assert_eq!(positions(reader), expected, "read size {max}");
+        }
     }
 
     #[rstest]
