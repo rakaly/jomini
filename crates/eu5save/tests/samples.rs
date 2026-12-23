@@ -751,7 +751,7 @@ fn assert_wars(save: &Gamestate<'_>) {
                     } else {
                         &battle.defender
                     };
-                    units.losses.ships()
+                    units.losses.ships().unwrap()
                 })
                 .sum();
             assert_eq!(f64::from(sunk), in_battles, "{id:?} {side:?}");

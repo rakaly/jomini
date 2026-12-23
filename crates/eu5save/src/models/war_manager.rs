@@ -2,7 +2,7 @@ use crate::{
     Eu5Date,
     models::{
         BStr, CountryId, CountryName, LocationId, SlotDatabase,
-        de::{StringOr, deserialize_pairs},
+        de::{StringOr, collect_pairs},
     },
 };
 use arena_serde::ArenaDeserialize;
@@ -288,25 +288,32 @@ pub struct Battle<'bump> {
     pub location: LocationId,
     /// The last day of the battle.
     pub date: Eu5Date,
-    /// The save records only `false`, for a battle at sea, and since 1.2.
-    #[arena(default, deserialize_with = "deserialize_yes_no")]
-    pub is_land: Option<bool>,
+    // The save has only `no`, for a battle at sea, and since 1.2.
+    is_land: Option<Flag>,
     /// The side that attacked in the battle. It can be the defending side of
     /// the war, see [`Battle::attacker_side`].
     #[arena(default)]
     pub attacker: BattleSide<'bump>,
     #[arena(default)]
     pub defender: BattleSide<'bump>,
-    #[arena(default, alias = "result", deserialize_with = "deserialize_yes_no")]
-    attacker_won: Option<bool>,
-    #[arena(default, deserialize_with = "deserialize_yes_no")]
-    war_attacker_win: Option<bool>,
+    #[arena(alias = "result")]
+    attacker_won: Option<Flag>,
+    war_attacker_win: Option<Flag>,
 }
 
 impl Battle<'_> {
+    /// Whether the battle was at sea. `None` in 1.0, which does not record it.
+    pub fn is_naval(&self) -> Option<bool> {
+        match self.is_land {
+            Some(Flag(is_land)) => is_land.map(|x| !x),
+            // Without the flag it was on land, but only since 1.2.
+            None => (self.attacker.total.0.len() == UNIT_KINDS).then_some(false),
+        }
+    }
+
     /// The side of the war that won the battle.
     pub fn winner(&self) -> Option<WarSide> {
-        Some(if self.war_attacker_win? {
+        Some(if self.war_attacker_win?.0? {
             WarSide::Attacker
         } else {
             WarSide::Defender
@@ -315,7 +322,7 @@ impl Battle<'_> {
 
     /// The side of the war that `attacker` fought for.
     pub fn attacker_side(&self) -> Option<WarSide> {
-        Some(if self.attacker_won? == self.war_attacker_win? {
+        Some(if self.attacker_won?.0? == self.war_attacker_win?.0? {
             WarSide::Attacker
         } else {
             WarSide::Defender
@@ -333,56 +340,87 @@ pub struct BattleSide<'bump> {
     pub losses: BattleUnits<'bump>,
 }
 
-/// Amounts by kind of unit, first the regiments and then the ships.
+/// Amounts by kind of unit, first the regiments in thousands of men and then
+/// the ships.
 #[derive(Debug, Default, Clone, Copy, ArenaDeserialize, PartialEq)]
 pub struct BattleUnits<'bump>(&'bump [f64]);
 
+/// The kinds of unit in a battle since 1.2, of which four are ships. 1.0 has
+/// eight, of which three are ships.
+const UNIT_KINDS: usize = 10;
+
 impl BattleUnits<'_> {
-    /// Since 1.2, six kinds of regiment and four of ship. 1.0 has five and
-    /// three.
-    fn split(&self) -> (&[f64], &[f64]) {
-        let regiments = if self.0.len() == 8 { 5 } else { 6 };
-        self.0.split_at(regiments.min(self.0.len()))
+    /// `None` when the save has other kinds of unit than those known.
+    fn split(&self) -> Option<(&[f64], &[f64])> {
+        match self.0.len() {
+            UNIT_KINDS => Some(self.0.split_at(6)),
+            8 => Some(self.0.split_at(5)),
+            _ => None,
+        }
     }
 
-    /// Thousands of men in regiments.
-    pub fn men(&self) -> f64 {
-        self.split().0.iter().sum()
+    /// Whole men in regiments, as [`WarLoss::amount`]. The save has parts of a
+    /// man, so this is rounded.
+    pub fn men(&self) -> Option<i32> {
+        let thousands: f64 = self.split()?.0.iter().sum();
+        Some((thousands * 1000.0).round() as i32)
     }
 
-    /// The number of ships.
-    pub fn ships(&self) -> f64 {
-        self.split().1.iter().sum()
+    /// The number of ships. 1.0 counts the losses in parts of a ship too.
+    pub fn ships(&self) -> Option<f64> {
+        Some(self.split()?.1.iter().sum())
     }
 }
 
-/// Reads a flag that binary saves hold as the text `yes` or `no`.
-fn deserialize_yes_no<'de, D>(
-    deserializer: D,
-    _allocator: &arena_serde::Arena,
-) -> Result<Option<bool>, D::Error>
-where
-    D: de::Deserializer<'de>,
-{
-    struct YesNoVisitor;
+/// `None` for a value that is neither yes nor no.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Flag(Option<bool>);
 
-    impl de::Visitor<'_> for YesNoVisitor {
-        type Value = bool;
+impl<'bump> ArenaDeserialize<'bump> for Flag {
+    fn deserialize_in_arena<'de, D>(
+        deserializer: D,
+        _allocator: &'bump arena_serde::Arena,
+    ) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        struct FlagVisitor;
 
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("yes or no")
+        impl de::Visitor<'_> for FlagVisitor {
+            type Value = Flag;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("yes or no")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(Flag(Some(v)))
+            }
+
+            // Binary saves have these flags as text.
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(Flag(match v {
+                    "yes" => Some(true),
+                    "no" => Some(false),
+                    _ => None,
+                }))
+            }
+
+            fn visit_i64<E>(self, _v: i64) -> Result<Self::Value, E> {
+                Ok(Flag(None))
+            }
+
+            fn visit_u64<E>(self, _v: u64) -> Result<Self::Value, E> {
+                Ok(Flag(None))
+            }
+
+            fn visit_f64<E>(self, _v: f64) -> Result<Self::Value, E> {
+                Ok(Flag(None))
+            }
         }
 
-        fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
-            Ok(v)
-        }
-
-        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
-            Ok(v == "yes")
-        }
+        deserializer.deserialize_str(FlagVisitor)
     }
-
-    deserializer.deserialize_str(YesNoVisitor).map(Some)
 }
 
 /// Reads `{ losses={ army_artillery={ Battle=10 Attrition=2 } } }`. The 1.0
@@ -395,13 +433,17 @@ where
     D: de::Deserializer<'de>,
 {
     #[derive(ArenaDeserialize)]
-    struct Losses<'bump> {
-        losses: Option<LossList<'bump>>,
+    struct Losses {
+        losses: Option<LossMap<WarUnitKind, LossMap<WarLossCause, i32>>>,
     }
 
-    struct LossList<'bump>(&'bump [WarLoss]);
+    struct LossMap<K, V>(Vec<(K, V)>);
 
-    impl<'bump> ArenaDeserialize<'bump> for LossList<'bump> {
+    impl<'bump, K, V> ArenaDeserialize<'bump> for LossMap<K, V>
+    where
+        K: ArenaDeserialize<'bump> + 'bump,
+        V: ArenaDeserialize<'bump> + 'bump,
+    {
         fn deserialize_in_arena<'de, D>(
             deserializer: D,
             allocator: &'bump arena_serde::Arena,
@@ -409,38 +451,25 @@ where
         where
             D: de::Deserializer<'de>,
         {
-            let units: &[(WarUnitKind, LossCauses)] = deserialize_pairs(deserializer, allocator)?;
-            let losses: Vec<_> = units
-                .iter()
-                .flat_map(|(unit, causes)| {
-                    causes.0.iter().map(|&(cause, amount)| WarLoss {
-                        unit: *unit,
-                        cause,
-                        amount,
-                    })
-                })
-                .collect();
-            Ok(LossList(allocator.alloc_slice_copy(&losses)))
+            collect_pairs(deserializer, allocator).map(LossMap)
         }
     }
 
-    #[derive(Debug)]
-    struct LossCauses<'bump>(&'bump [(WarLossCause, i32)]);
-
-    impl<'bump> ArenaDeserialize<'bump> for LossCauses<'bump> {
-        fn deserialize_in_arena<'de, D>(
-            deserializer: D,
-            allocator: &'bump arena_serde::Arena,
-        ) -> Result<Self, D::Error>
-        where
-            D: de::Deserializer<'de>,
-        {
-            deserialize_pairs(deserializer, allocator).map(LossCauses)
-        }
-    }
-
-    let raw = Losses::deserialize_in_arena(deserializer, allocator)?;
-    Ok(raw.losses.map(|x| x.0))
+    let Some(units) = Losses::deserialize_in_arena(deserializer, allocator)?.losses else {
+        return Ok(None);
+    };
+    let losses: Vec<_> = units
+        .0
+        .iter()
+        .flat_map(|(unit, causes)| {
+            causes.0.iter().map(|&(cause, amount)| WarLoss {
+                unit: *unit,
+                cause,
+                amount,
+            })
+        })
+        .collect();
+    Ok(Some(allocator.alloc_slice_copy(&losses)))
 }
 
 #[cfg(test)]
@@ -448,171 +477,216 @@ mod tests {
     use super::*;
     use jomini::{TextDeserializer, Utf8Encoding};
 
-    fn deserialize<'bump>(data: &str, arena: &'bump arena_serde::Arena) -> WarManager<'bump> {
+    fn parse<'bump>(war: &str, arena: &'bump arena_serde::Arena) -> War<'bump> {
+        let data = format!("start_date=1453.12.7 {war}");
         let mut deserializer = TextDeserializer::from_slice(data.as_bytes(), Utf8Encoding::new());
-        WarManager::deserialize_in_arena(&mut deserializer, arena).unwrap()
+        War::deserialize_in_arena(&mut deserializer, arena).unwrap()
     }
 
-    /// The layout since 1.2, with a country that declined and a battle at sea
-    /// that the defending side of the war started.
     #[test]
-    fn war_of_1_3() {
+    fn name_of_a_civil_war() {
         let arena = arena_serde::Arena::new();
-        let manager = deserialize(
-            r#"database={ 1=none 721420292={
-                all={
-                    {
-                        country=2032
-                        all_history={ {
-                                request={ reason=Instigator side=Attacker }
-                                joined={
-                                    date=1453.12.7
-                                    losses={ losses={
-                                            army_light_infantry={ Battle=1436 Attrition=216 }
-                                            navy_galley={ Capture=2 }
-                                        } }
-                                }
-                                left={ date=1454.2.1 reason={ reason=PeacedOut } }
-                            } }
-                        status=Left
-                    }
-                    {
-                        country=2034
-                        all_history={ {
-                                request={ side=Defender }
-                                refused={ date=1453.12.7 }
-                            } }
-                        status=Declined
-                    }
-                }
-                original_attacker=2032
-                war_name={
-                    name="CIVIL_WAR_NAME"
-                    ordinal=2
-                    override_adj={ key="ADJ_KEY" variables={ { key="ADJ" value="TIM_ADJ" } } }
-                    bases={ First={
-                            name="pretender"
-                            override_adj={
-                                key="ADJ_KEY"
-                                variables={
-                                    { key="ADJ" value="TIM_ADJ" }
-                                    { key="ORDER" }
-                                    { key="NUM" value={ key="0" text=no } }
-                                }
+        let war = parse(
+            r#"war_name={
+                name="CIVIL_WAR_NAME"
+                ordinal=2
+                override_adj={ key="ADJ_KEY" variables={ { key="ADJ" value="TIM_ADJ" } } }
+                bases={ First={
+                        name="pretender"
+                        override_adj={
+                            key="ADJ_KEY"
+                            variables={
+                                { key="ADJ" value="TIM_ADJ" }
+                                { key="ORDER" }
+                                { key="NUM" value={ key="0" text=no variables={ { key="X" } } } }
                             }
-                            bases={ Base={ name="TIM" } }
-                        } }
-                }
-                start_date=1453.12.7
-                defender_losses={ losses={ } }
-                last_warscore_quarter=-12
-                battle={
-                    location=6597
-                    date=1454.3.10
-                    result=no
-                    attacker={ losses={ 0 0 0 0 0 0 1 0 2 0 } total={ 0 0 0 0 0 0 3 0 2 0 } }
-                    defender={ losses={ 0 0 0 0 0 0.5 0 0 0 0 } }
-                    war_attacker_win=yes
-                    is_land=no
-                }
-            } }"#,
+                        }
+                        bases={ Base={ name="TIM" } }
+                    } }
+            }"#,
             &arena,
         );
-
-        let (id, war) = manager.database.iter_with_id().next().unwrap();
-        assert_eq!(id, WarId::new(721420292));
-        assert_eq!(war.last_quarter_score, Some(-12.0));
-        assert_eq!(war.attacker_losses, None);
-        assert_eq!(war.defender_losses, Some(&[][..]));
-        let name = war.name.as_ref().unwrap();
+        let name = war.name.unwrap();
         assert_eq!(name.template.to_str(), "CIVIL_WAR_NAME");
+        assert_eq!(name.ordinal, Some(2));
+        assert_eq!(name.second, None);
         let Some(CountryName::Object(first)) = &name.first else {
             panic!("expected a name with parts")
         };
         assert_eq!(first.name.unwrap().to_str(), "pretender");
         assert_eq!(first.bases.base.unwrap().to_str(), "TIM");
-        let variables = first.override_adj.as_ref().unwrap().variables;
+        let variables = first.override_adj.as_ref().unwrap().variables.iter();
         let variables: Vec<_> = variables
-            .iter()
             .map(|x| (x.key.to_str(), x.value.to_str()))
             .collect();
         assert_eq!(variables, [("ADJ", "TIM_ADJ"), ("NUM", "0")]);
-        assert_eq!(name.second, None);
+    }
+
+    /// 1.0 has the names outside of `bases`. A scripted war has only a key.
+    #[test]
+    fn names_of_other_layouts() {
+        let arena = arena_serde::Arena::new();
+        let war = parse(
+            r#"war_name={ name="NORMAL_WAR_NAME" first={ name="PUN" } second={ name="KSH" } }"#,
+            &arena,
+        );
+        let name = war.name.unwrap();
+        assert_eq!(name.first.unwrap().name().to_str(), "PUN");
+        assert_eq!(name.second.unwrap().name().to_str(), "KSH");
+        let name = parse(r#"war_name="SCALIGER_WAR_NAME""#, &arena).name;
+        assert_eq!(name.unwrap().template.to_str(), "SCALIGER_WAR_NAME");
+    }
+
+    #[test]
+    fn participants_and_their_losses() {
+        let arena = arena_serde::Arena::new();
+        let war = parse(
+            r#"all={
+                {
+                    country=2032
+                    all_history={ {
+                            request={ reason=Instigator side=Attacker }
+                            joined={
+                                date=1453.12.7
+                                losses={ losses={
+                                        army_light_infantry={ Battle=1436 Attrition=216 }
+                                        navy_galley={ Capture=2 }
+                                    } }
+                            }
+                            left={ date=1454.2.1 reason={ reason=PeacedOut } }
+                        } }
+                    status=Left
+                }
+                {
+                    country=2034
+                    all_history={ {
+                            request={ side=Defender }
+                            refused={ date=1453.12.7 }
+                        } }
+                    status=Declined
+                }
+            }
+            defender_losses={ losses={ } }"#,
+            &arena,
+        );
+        assert_eq!(war.attacker_losses, None);
+        assert_eq!(war.defender_losses, Some(&[][..]));
 
         let [attacker, declined] = war.participants else {
             panic!("expected two participants")
         };
         assert_eq!(attacker.side(), Some(WarSide::Attacker));
+        let history = &attacker.history[0];
+        let left = history.left.as_ref().unwrap();
+        assert_eq!(left.date, Eu5Date::from_ymd_opt(1454, 2, 1));
+        let loss = |unit, cause, amount| WarLoss {
+            unit,
+            cause,
+            amount,
+        };
         assert_eq!(
-            attacker.history[0].left.as_ref().unwrap().date,
-            Eu5Date::from_ymd_opt(1454, 2, 1)
-        );
-        let losses = attacker.history[0].joined.as_ref().unwrap().losses;
-        let losses: Vec<_> = losses
-            .unwrap()
-            .iter()
-            .map(|x| (x.unit.is_ship(), x.cause, x.amount))
-            .collect();
-        assert_eq!(
-            losses,
+            history.joined.as_ref().unwrap().losses.unwrap(),
             [
-                (false, WarLossCause::Battle, 1436),
-                (false, WarLossCause::Attrition, 216),
-                (true, WarLossCause::Capture, 2),
+                loss(WarUnitKind::ArmyLightInfantry, WarLossCause::Battle, 1436),
+                loss(WarUnitKind::ArmyLightInfantry, WarLossCause::Attrition, 216),
+                loss(WarUnitKind::NavyGalley, WarLossCause::Capture, 2),
             ]
         );
         assert_eq!(declined.status, WarParticipantStatus::Declined);
         assert_eq!(declined.side(), Some(WarSide::Defender));
         assert_eq!(declined.history[0].joined, None);
-
-        let battle = &war.battles[0];
-        assert_eq!(battle.is_land, Some(false));
-        assert_eq!(battle.winner(), Some(WarSide::Attacker));
-        assert_eq!(battle.attacker_side(), Some(WarSide::Defender));
-        assert_eq!(battle.attacker.losses.ships(), 3.0);
-        assert_eq!(battle.attacker.losses.men(), 0.0);
-        assert_eq!(battle.defender.losses.men(), 0.5);
     }
 
-    /// 1.0 has one block of history, the names outside of `bases`, and losses
-    /// without names of units. A scripted war has only a key as its name.
+    /// 1.0 has one block of history, and losses without names of units.
     #[test]
-    fn wars_of_1_0() {
+    fn participant_of_1_0() {
         let arena = arena_serde::Arena::new();
-        let manager = deserialize(
-            r#"database={
-                1={
-                    all={ {
-                            country=2308
-                            history={
-                                request={ side="Attacker" }
-                                joined={ losses={ members={ { "Battle"=186065 } { } } } }
-                            }
-                            status="Active"
-                        } }
-                    war_name={ name="NORMAL_WAR_NAME" first={ name="PUN" } second={ name="KSH" } }
-                    start_date=1835.2.6
-                    battle={
-                        location=14285
-                        date=1835.3.11
-                        attacker={ total={ 1 1 1 1 1 2 2 2 } }
+        let war = parse(
+            r#"all={ {
+                    country=2308
+                    history={
+                        request={ side="Attacker" }
+                        joined={ losses={ members={ { "Battle"=186065 } { } } } }
                     }
+                    status="Active"
+                } }"#,
+            &arena,
+        );
+        let participant = &war.participants[0];
+        assert_eq!(participant.side(), Some(WarSide::Attacker));
+        assert_eq!(participant.history[0].joined.as_ref().unwrap().losses, None);
+    }
+
+    /// The defending side of the war attacked at sea, and lost.
+    #[test]
+    fn battles() {
+        let arena = arena_serde::Arena::new();
+        let war = parse(
+            r#"battle={
+                location=6597
+                date=1454.3.10
+                result=no
+                attacker={ losses={ 0 0 0 0 0 0 1 0 2 0 } total={ 0 0 0 0 0 0 3 0 2 0 } }
+                defender={ losses={ 0 0 0 0 0 0 0 0 0 0 } total={ 0 0 0 0 0 0 9 0 0 0 } }
+                war_attacker_win=yes
+                is_land=no
+            }
+            battle={
+                location=1
+                date=1454.4.1
+                attacker={
+                    losses={ 0.10001 0.00049 0 0 0 0.5 0 0 0 0 }
+                    total={ 1.436 0.216 0 0 0 1 0 0 0 0 }
                 }
-                2={ war_name="SCALIGER_WAR_NAME" start_date=1336.1.1 }
             }"#,
             &arena,
         );
+        let [sea, land] = war.battles else {
+            panic!("expected two battles")
+        };
+        assert_eq!(sea.is_naval(), Some(true));
+        assert_eq!(sea.winner(), Some(WarSide::Attacker));
+        assert_eq!(sea.attacker_side(), Some(WarSide::Defender));
+        assert_eq!(sea.attacker.total.ships(), Some(5.0));
+        assert_eq!(sea.attacker.losses.ships(), Some(3.0));
+        assert_eq!(sea.attacker.losses.men(), Some(0));
 
-        let wars: Vec<_> = manager.database.iter().collect();
-        let participant = &wars[0].participants[0];
-        assert_eq!(participant.side(), Some(WarSide::Attacker));
-        assert_eq!(participant.history[0].joined.as_ref().unwrap().losses, None);
-        let second = wars[0].name.as_ref().unwrap().second.as_ref().unwrap();
-        assert_eq!(second.name().to_str(), "KSH");
-        assert_eq!(wars[0].battles[0].attacker.total.men(), 5.0);
-        assert_eq!(wars[0].battles[0].attacker.total.ships(), 6.0);
-        assert_eq!(wars[0].battles[0].winner(), None);
-        let name = wars[1].name.as_ref().unwrap();
-        assert_eq!(name.template.to_str(), "SCALIGER_WAR_NAME");
+        assert_eq!(land.is_naval(), Some(false));
+        assert_eq!(land.winner(), None);
+        assert_eq!(land.attacker.total.men(), Some(2652));
+        assert_eq!(land.attacker.losses.men(), Some(601));
+        assert_eq!(land.attacker.losses.ships(), Some(0.0));
+    }
+
+    /// 1.0 has eight kinds of unit and does not tell where a battle was. A
+    /// number of kinds or a flag that no version has gives nothing.
+    #[test]
+    fn unknown_facts_of_a_battle() {
+        let arena = arena_serde::Arena::new();
+        let war = parse(
+            r#"battle={ location=1 date=1454.3.10 attacker={ total={ 1 1 1 1 1 2 2 2 } } }
+            battle={
+                location=1
+                date=1454.3.10
+                result=yes
+                attacker={ total={ 1 1 1 1 1 1 1 1 1 1 1 } }
+                war_attacker_win=draw
+                is_land=2
+            }"#,
+            &arena,
+        );
+        let [old, unknown] = war.battles else {
+            panic!("expected two battles")
+        };
+        assert_eq!(old.is_naval(), None);
+        assert_eq!(old.attacker.total.men(), Some(5000));
+        assert_eq!(old.attacker.total.ships(), Some(6.0));
+        assert_eq!(old.attacker.losses.men(), None);
+
+        assert_eq!(unknown.is_naval(), None);
+        assert_eq!(unknown.attacker.total.men(), None);
+        assert_eq!(unknown.attacker.total.ships(), None);
+        assert_eq!(unknown.winner(), None);
+        assert_eq!(unknown.attacker_side(), None);
     }
 }
