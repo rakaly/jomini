@@ -1,5 +1,5 @@
 use proc_macro::{Span, TokenStream};
-use quote::{format_ident, quote};
+use quote::{ToTokens, format_ident, quote};
 use syn::{Data, DeriveInput, Fields, LifetimeParam, Lit, Meta, Type, parse_macro_input};
 
 #[proc_macro_derive(ArenaDeserialize, attributes(arena))]
@@ -802,6 +802,12 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
     let mut default = None;
     let mut deserialize_with = None;
     let mut duplicated = false;
+    let mut set_default = |fallback, attr: &dyn ToTokens| {
+        if default.replace(fallback).is_some() {
+            return Err(syn::Error::new_spanned(attr, "duplicate default"));
+        }
+        Ok(())
+    };
 
     for attr in &field.attrs {
         if attr.path().is_ident("arena") {
@@ -822,7 +828,7 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
                                 }
                             }
                             Meta::Path(path) if path.is_ident("default") => {
-                                default = Some(DefaultFallback::Trait);
+                                set_default(DefaultFallback::Trait, &path)?;
                             }
                             Meta::NameValue(nv) if nv.path.is_ident("default") => {
                                 let syn::Expr::Lit(syn::ExprLit {
@@ -834,7 +840,7 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
                                         "default expects a string literal",
                                     ));
                                 };
-                                default = Some(DefaultFallback::Path(s.parse()?));
+                                set_default(DefaultFallback::Path(s.parse()?), &nv)?;
                             }
                             Meta::NameValue(nv) if nv.path.is_ident("deserialize_with") => {
                                 if let syn::Expr::Lit(syn::ExprLit {
@@ -858,7 +864,7 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
                     }
                 }
                 Meta::Path(path) if path.is_ident("default") => {
-                    default = Some(DefaultFallback::Trait);
+                    set_default(DefaultFallback::Trait, path)?;
                 }
                 _ => {
                     return Err(syn::Error::new_spanned(
