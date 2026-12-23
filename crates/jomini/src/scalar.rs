@@ -237,7 +237,8 @@ fn to_f64(mut d: &[u8]) -> Result<f64, ScalarError> {
             let whole_digits = integer_part.len() - fractional_digits - 1;
 
             if fractional_digits + whole_digits >= OVERFLOW_CUTOFF - 1 {
-                check_overflow_init(rest, acc)?;
+                let whole = check_overflow_init(integer_part, 0)?;
+                check_overflow_init(rest, whole)?;
             }
 
             let pow = POWER_OF_TEN
@@ -582,6 +583,23 @@ mod tests {
                 .is_err()
         );
         assert!(Scalar::new(b"10.99999990999999999999999").to_f64().is_err());
+
+        // The whole part wraps around to a small number
+        for data in [
+            "18446744073709551616.5",
+            "18446744073709551617.25",
+            "-18446744073709551617.25",
+            "+18446744073709551617.25f",
+            "36893488147419103232.5",
+            "36893488147419103232.",
+        ] {
+            let actual = Scalar::new(data.as_bytes()).to_f64();
+            assert_eq!(actual, Err(ScalarError::Overflow), "{data}");
+        }
+        assert_eq!(
+            Scalar::new(b"18446744073709551615.").to_f64(),
+            Ok(18446744073709551615.0)
+        );
     }
 
     #[test]
