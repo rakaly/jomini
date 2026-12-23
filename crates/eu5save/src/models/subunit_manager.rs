@@ -43,73 +43,37 @@ impl SubUnitId {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, ArenaDeserialize, PartialEq)]
 pub struct SubUnit<'bump> {
+    #[arena(default)]
     pub owner: CountryId,
+    #[arena(default)]
     pub controller: CountryId,
     pub home: LocationId,
     pub unit: UnitId,
+    // Some populated subunit records omit morale.
+    #[arena(default)]
     pub morale: f64,
+    #[arena(default)]
     pub experience: f64,
     /// Thousands of men for a regiment, and the share of a whole ship for a
     /// ship. The game omits a strength of 1, so a missing one is 1. It does
     /// write 0. The key was `unused_strength` until 1.3.
+    #[arena(default = "full_strength", alias = "unused_strength")]
     pub strength: f64,
+    #[arena(default)]
     pub max_strength: f64,
     /// The pops that a levy draws from. Empty for a regular.
+    #[arena(default)]
     pub levies: &'bump [PopId],
     /// The unit type, such as `a_footmen` or `n_cog`.
+    #[arena(alias = "type")]
     pub unit_type: Option<BStr<'bump>>,
     pub mercenary: Option<MercenaryId>,
 }
 
-impl<'bump> ArenaDeserialize<'bump> for SubUnit<'bump> {
-    fn deserialize_in_arena<'de, D>(
-        deserializer: D,
-        allocator: &'bump arena_serde::Arena,
-    ) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(ArenaDeserialize)]
-        struct SubUnitRaw<'bump> {
-            #[arena(default)]
-            owner: CountryId,
-            #[arena(default)]
-            controller: CountryId,
-            home: LocationId,
-            unit: UnitId,
-            // Some populated subunit records omit morale.
-            #[arena(default)]
-            morale: f64,
-            #[arena(default)]
-            experience: f64,
-            #[arena(alias = "unused_strength")]
-            strength: Option<f64>,
-            #[arena(default)]
-            max_strength: f64,
-            #[arena(default)]
-            levies: &'bump [PopId],
-            #[arena(alias = "type")]
-            unit_type: Option<BStr<'bump>>,
-            mercenary: Option<MercenaryId>,
-        }
-
-        let raw = SubUnitRaw::deserialize_in_arena(deserializer, allocator)?;
-        Ok(SubUnit {
-            owner: raw.owner,
-            controller: raw.controller,
-            home: raw.home,
-            unit: raw.unit,
-            morale: raw.morale,
-            experience: raw.experience,
-            strength: raw.strength.unwrap_or(1.0),
-            max_strength: raw.max_strength,
-            levies: raw.levies,
-            unit_type: raw.unit_type,
-            mercenary: raw.mercenary,
-        })
-    }
+fn full_strength() -> f64 {
+    1.0
 }
 
 #[derive(
