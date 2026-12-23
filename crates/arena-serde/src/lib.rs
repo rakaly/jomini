@@ -550,6 +550,64 @@ mod tests {
     }
 
     #[test]
+    fn test_default_function() {
+        fn full() -> f64 {
+            1.0
+        }
+
+        fn owner() -> Option<u32> {
+            Some(7)
+        }
+
+        fn nobody<'a>() -> &'a [&'a str] {
+            &["nobody"]
+        }
+
+        fn deserialize_percent<'de, D: serde::Deserializer<'de>>(
+            deserializer: D,
+            _allocator: &Arena,
+        ) -> Result<f64, D::Error> {
+            f64::deserialize(deserializer).map(|x| x / 100.0)
+        }
+
+        #[derive(Debug, PartialEq, ArenaDeserialize)]
+        struct Regiment<'bump> {
+            #[arena(default = "full", alias = "unused_strength")]
+            strength: f64,
+            #[arena(default = "full", deserialize_with = "deserialize_percent")]
+            morale: f64,
+            #[arena(default = "owner")]
+            owner: Option<u32>,
+            #[arena(duplicated, default = "nobody")]
+            officers: &'bump [&'bump str],
+        }
+
+        let allocator = Arena::new();
+        let parse = |json: &str| {
+            let mut deserializer = serde_json::Deserializer::from_str(json);
+            Regiment::deserialize_in_arena(&mut deserializer, &allocator).unwrap()
+        };
+        assert_eq!(
+            parse("{}"),
+            Regiment {
+                strength: 1.0,
+                morale: 1.0,
+                owner: Some(7),
+                officers: &["nobody"],
+            }
+        );
+        assert_eq!(
+            parse(r#"{"unused_strength": 0, "morale": 50, "owner": null, "officers": "a"}"#),
+            Regiment {
+                strength: 0.0,
+                morale: 0.5,
+                owner: None,
+                officers: &["a"],
+            }
+        );
+    }
+
+    #[test]
     fn test_duplicated_fields_collect_values() {
         let allocator = Arena::new();
 
