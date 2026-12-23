@@ -239,8 +239,8 @@ impl<'bump> Default for CountryEconomy<'bump> {
 pub struct Government<'bump> {
     /// `None` during a regency, except an `expedition_regency`: the ruler is
     /// away but keeps the reign while the regent governs.
-    /// [`models::RulerTerm`](crate::models::RulerTerm) has the start of the
-    /// reign.
+    /// [`models::RulerTermManager::open_term`](crate::models::RulerTermManager::open_term)
+    /// has the start of the reign.
     pub ruler: Option<CharacterId>,
     /// `None` for most republics and for a ruler without an heir.
     pub heir: Option<CharacterId>,

@@ -576,14 +576,6 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
 
 /// The open term of a country names its ruler, and the character is there.
 fn assert_rulers(save: &Gamestate<'_>) {
-    let mut terms: HashMap<CountryId, Vec<_>> = HashMap::new();
-    for term in save.ruler_term_manager.database {
-        if let (Some(country), Some(ruler), None) = (term.country, term.ruler, term.end_date) {
-            assert!(term.start_date.is_some());
-            terms.entry(country).or_default().push(ruler);
-        }
-    }
-
     let landed: HashSet<_> = save.locations.iter().map(|e| e.location().owner).collect();
     let (mut rulers, mut heirs, mut regencies) = (0, 0, 0);
     for entry in save.countries.iter() {
@@ -602,10 +594,15 @@ fn assert_rulers(save: &Gamestate<'_>) {
             assert!(save.character_db.database.get(heir).is_some());
         }
         let Some(ruler) = entry.data().and_then(|x| x.government.ruler) else {
+            assert_eq!(save.ruler_term_manager.open_term(entry.id()), None);
             continue;
         };
         rulers += 1;
-        assert_eq!(terms.get(&entry.id()), Some(&vec![ruler]));
+        let terms = save.ruler_term_manager.terms(entry.id());
+        assert_eq!(terms.iter().filter(|x| x.end_date.is_none()).count(), 1);
+        let term = save.ruler_term_manager.open_term(entry.id()).unwrap();
+        assert_eq!(term.ruler, Some(ruler));
+        assert!(term.start_date.is_some());
         assert!(save.character_db.database.get(ruler).is_some());
     }
     assert!(rulers > 0);
