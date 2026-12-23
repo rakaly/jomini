@@ -59,9 +59,12 @@ const SCAN_GROUPS: usize = 16;
 /// - A block is an object when its first entry is a field with an operator,
 ///   or a parameter. Else it is an array, and a field in it is an object of
 ///   one key. These are the rules of [`de`](crate::text::syntax::de#rules).
+/// - A scalar in front of a block in an array is an element of its own, so
+///   `{ 1 2 { 3 } }` is `[1,2,[3]]`. This does not depend on the scalar, so
+///   `{ rgb { 1 2 3 } }` is `["rgb",[1,2,3]]`.
 /// - In an object, the entries from the first bare value are an array with
 ///   the key `remainder`.
-/// - A headered block, `rgb { 1 2 3 }`, is `{"rgb":[1,2,3]}`. When the block is
+/// - A headered block, as in `color = rgb { 1 2 3 }`, is `{"rgb":[1,2,3]}`. When the block is
 ///   empty, as in `rank = 2 { }`, it is the scalar.
 /// - An operator that is not `=` wraps its value, as in
 ///   `{"GREATER_THAN":1}`.
@@ -761,6 +764,17 @@ impl<D: Doc> Writer<'_, '_, D> {
                 continue;
             }
             self.open.push(Open::Elements(items));
+            // A scalar in front of a block has no field to be the key of.
+            if let Item::Field {
+                key,
+                op: None,
+                value,
+            } = item
+            {
+                self.scalar(key);
+                self.out.element();
+                return self.node(value);
+            }
             return self.single(item);
         }
     }
@@ -907,6 +921,15 @@ mod tests {
         "a = { 10 0 = 2 1 > 3 }",
         r#"{"a":[10,{"0":2},{"1":{"GREATER_THAN":3}}]}"#
     )]
+    #[case("a = { 1 2 { 3 4 } { 5 6 } }", r#"{"a":[1,2,[3,4],[5,6]]}"#)]
+    #[case("a = { 1 2 3 {} }", r#"{"a":[1,2,3,[]]}"#)]
+    #[case("a = { rgb { 1 2 } hsv { 3 } }", r#"{"a":["rgb",[1,2],"hsv",[3]]}"#)]
+    #[case("a = { b { c = 1 } }", r#"{"a":["b",{"c":1}]}"#)]
+    #[case("a = { 1 c = rgb { 2 } }", r#"{"a":[1,{"c":{"rgb":[2]}}]}"#)]
+    #[case(
+        "a = { b = 1 c { 2 } 3 d { 4 } }",
+        r#"{"a":{"b":1,"c":[2],"remainder":[3,"d",[4]]}}"#
+    )]
     #[case("c = rgb { 1 2 }", r#"{"c":{"rgb":[1,2]}}"#)]
     #[case("c = \"x\" { v = no }", r#"{"c":{"x":{"v":false}}}"#)]
     #[case("name=YES a=nO", r#"{"name":"YES","a":"nO"}"#)]
@@ -978,12 +1001,36 @@ mod tests {
     )]
     #[case("a = { x = 1 2 }", r#"{"type":"obj","val":[["a",{"type":"obj","val":[["x",1],{"type":"remainder","val":[2]}]}]]}"#)]
     #[case(
+        "a = { 1 { 2 } }",
+        r#"{"type":"obj","val":[["a",{"type":"array","val":[1,{"type":"array","val":[2]}]}]]}"#
+    )]
+    #[case(
         "a = { 1 b = 2 }",
         r#"{"type":"obj","val":[["a",{"type":"array","val":[1,{"type":"field","key":"b","val":2}]}]]}"#
     )]
     fn pairs(#[case] source: &str, #[case] expected: &str) {
         let options = mode(DuplicateKeyMode::KeyValuePairs);
         assert_eq!(json_with(source.as_bytes(), options, false), expected);
+    }
+
+    /// The JSON has the elements that the tape gives for the same array.
+    #[quickcheck_macros::quickcheck]
+    fn arrays_are_the_same_as_from_a_tape(picks: Vec<u8>) {
+        const PIECES: [&str; 6] = [
+            "1",
+            "rgb",
+            "{ 2 3 }",
+            "{ x = rgb { 4 } }",
+            "{ hsv { 5 } }",
+            "7",
+        ];
+        let items: Vec<_> = picks.iter().map(|&i| PIECES[i as usize % 6]).collect();
+        let source = format!("a = {{ 0 {} }}", items.join(" "));
+        let tape = crate::TextTape::from_slice(source.as_bytes()).unwrap();
+        assert_eq!(
+            json_with(source.as_bytes(), JsonOptions::new(), false),
+            tape.utf8_reader().json().to_string()
+        );
     }
 
     #[test]
