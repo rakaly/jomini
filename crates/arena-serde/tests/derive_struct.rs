@@ -132,6 +132,50 @@ fn raw_identifiers_drop_the_prefix() {
 }
 
 #[derive(Debug, PartialEq, ArenaDeserialize)]
+struct Renamed<'bump> {
+    #[arena(rename = "tax-base", alias = "tax", alias = "base")]
+    tax_base: u32,
+    #[arena(rename = "tag", duplicated)]
+    tags: &'bump [&'bump str],
+    #[arena(rename = "Name", default, deserialize_with = "shout")]
+    name: &'bump str,
+}
+
+#[test]
+fn rename_replaces_the_field_name() {
+    let arena = Arena::new();
+    assert_eq!(
+        parse::<Renamed>(
+            &arena,
+            r#"{"tax-base": 1, "tag": "a", "tag": "b", "Name": "n"}"#
+        ),
+        Renamed {
+            tax_base: 1,
+            tags: &["a", "b"],
+            name: "N",
+        }
+    );
+
+    // The name of the Rust field is an unknown key.
+    let missing = parse_err::<Renamed>(&arena, r#"{"tax_base": 1}"#);
+    assert!(missing.contains("missing field `tax-base`"), "{missing}");
+}
+
+#[test]
+fn rename_keeps_aliases() {
+    let arena = Arena::new();
+    for json in [r#"{"tax": 1}"#, r#"{"base": 1}"#] {
+        assert_eq!(parse::<Renamed>(&arena, json).tax_base, 1);
+    }
+
+    let duplicate = parse_err::<Renamed>(&arena, r#"{"tax-base": 1, "tax": 2}"#);
+    assert!(
+        duplicate.contains("duplicate field `tax-base`"),
+        "{duplicate}"
+    );
+}
+
+#[derive(Debug, PartialEq, ArenaDeserialize)]
 struct Empty {}
 
 #[test]
@@ -174,6 +218,8 @@ fn deserializer_receives_plain_field_names() {
     assert_eq!(err.to_string(), "OtherLifetime: name,tags");
     let err = Raw::deserialize_in_arena(ReportStruct, &arena).unwrap_err();
     assert_eq!(err.to_string(), "Raw: type");
+    let err = Renamed::deserialize_in_arena(ReportStruct, &arena).unwrap_err();
+    assert_eq!(err.to_string(), "Renamed: tax-base,tag,Name");
 }
 
 /// Names in scope at the derive do not change what the generated code means.

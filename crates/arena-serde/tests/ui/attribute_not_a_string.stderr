@@ -1,0 +1,29 @@
+error: expected string literal
+ --> tests/ui/attribute_not_a_string.rs:5:21
+  |
+5 |     #[arena(alias = 1)]
+  |                     ^
+
+error: expected string literal
+  --> tests/ui/attribute_not_a_string.rs:11:32
+   |
+11 |     #[arena(deserialize_with = parse)]
+   |                                ^^^^^
+
+error: expected string literal
+  --> tests/ui/attribute_not_a_string.rs:17:22
+   |
+17 |     #[arena(rename = b"b")]
+   |                      ^^^^
+
+error: expected string literal
+  --> tests/ui/attribute_not_a_string.rs:22:22
+   |
+22 | #[arena(rename_all = 1)]
+   |                      ^
+
+error: expected string literal
+  --> tests/ui/attribute_not_a_string.rs:29:22
+   |
+29 |     #[arena(rename = 1)]
+   |                      ^

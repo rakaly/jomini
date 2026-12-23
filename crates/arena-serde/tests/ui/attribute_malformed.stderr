@@ -1,0 +1,29 @@
+error: Unknown arena attribute
+ --> tests/ui/attribute_malformed.rs:5:13
+  |
+5 |     #[arena(skip)]
+  |             ^^^^
+
+error: expected attribute arguments in parentheses: #[arena(...)]
+  --> tests/ui/attribute_malformed.rs:11:7
+   |
+11 |     #[arena]
+   |       ^^^^^
+
+error: expected `,`
+  --> tests/ui/attribute_malformed.rs:17:24
+   |
+17 |     #[arena(duplicated = "yes")]
+   |                        ^
+
+error: unexpected token
+  --> tests/ui/attribute_malformed.rs:23:32
+   |
+23 |     #[arena(deserialize_with = "not a path")]
+   |                                ^^^^^^^^^^^^
+
+error: Unknown rename_all rule
+  --> tests/ui/attribute_malformed.rs:28:22
+   |
+28 | #[arena(rename_all = "Snake")]
+   |                      ^^^^^^^

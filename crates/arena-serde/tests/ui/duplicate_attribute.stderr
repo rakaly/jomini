@@ -1,0 +1,23 @@
+error: duplicate rename
+ --> tests/ui/duplicate_attribute.rs:5:27
+  |
+5 |     #[arena(rename = "b", rename = "c")]
+  |                           ^^^^^^^^^^^^
+
+error: duplicate deserialize_with
+  --> tests/ui/duplicate_attribute.rs:12:13
+   |
+12 |     #[arena(deserialize_with = "second")]
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: duplicate rename_all
+  --> tests/ui/duplicate_attribute.rs:17:35
+   |
+17 | #[arena(rename_all = "lowercase", rename_all = "UPPERCASE")]
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: duplicate rename
+  --> tests/ui/duplicate_attribute.rs:24:27
+   |
+24 |     #[arena(rename = "b", rename = "c")]
+   |                           ^^^^^^^^^^^^

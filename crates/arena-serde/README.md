@@ -92,6 +92,7 @@ struct Page<'bump, T: ArenaDeserialize<'bump>> {
 
 Field attributes:
 
+- `#[arena(rename = "name")]`: use this key instead of the name of the field.
 - `#[arena(alias = "name")]`: accept another key for the field.
 - `#[arena(default)]`: use `Default` when the key is missing.
 - `#[arena(default = "path")]`: call `path()` when the key is missing.
