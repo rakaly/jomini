@@ -7,10 +7,7 @@ use crate::models::{
     de::{Maybe, StringOr, deserialize_pairs_opt},
 };
 use arena_serde::{ArenaDeserialize, ArenaSeed};
-use serde::{
-    Deserialize, Deserializer,
-    de::{DeserializeSeed, value::MapAccessDeserializer},
-};
+use serde::{Deserialize, Deserializer, de::DeserializeSeed};
 use std::ops::IndexMut;
 use std::{collections::HashMap, fmt, num::NonZeroU32, ops::Index};
 
@@ -872,53 +869,12 @@ impl<'bump> ArenaDeserialize<'bump> for CountryName<'bump> {
     where
         D: Deserializer<'de>,
     {
-        struct CountryNameVisitor<'bump>(&'bump arena_serde::Arena);
-        impl<'de, 'bump> serde::de::Visitor<'de> for CountryNameVisitor<'bump> {
-            type Value = CountryName<'bump>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a country name")
-            }
-
-            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                self.visit_bytes(v.as_bytes())
-            }
-
-            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                self.visit_bytes(v.as_bytes())
-            }
-
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                self.visit_str(&v)
-            }
-
-            fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                Ok(CountryName::Tag(BStr::new(self.0.alloc_slice_copy(v))))
-            }
-
-            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-            where
-                A: serde::de::MapAccess<'de>,
-            {
-                let deser = MapAccessDeserializer::new(map);
-                let country = CountryNameObject::deserialize_in_arena(deser, self.0)?;
-                Ok(CountryName::Object(country))
-            }
-        }
-
-        deserializer.deserialize_map(CountryNameVisitor(allocator))
+        Ok(
+            match StringOr::deserialize_in_arena(deserializer, allocator)? {
+                StringOr::String(tag) => CountryName::Tag(tag),
+                StringOr::Block(object) => CountryName::Object(object),
+            },
+        )
     }
 }
 
