@@ -498,6 +498,7 @@ mod tests {
                             variables={
                                 { key="ADJ" value="TIM_ADJ" }
                                 { key="ORDER" }
+                                { key="COUNTRY" value={ type=ctry identity=7 } }
                                 { key="NUM" value={ key="0" text=no variables={ { key="X" } } } }
                             }
                         }

@@ -524,8 +524,8 @@ pub struct CountryNameObject<'bump> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CountryNameOverride<'bump> {
     pub key: BStr<'bump>,
-    /// The substitutions that have a value. The save can also list every other
-    /// `$VAR$` that a template may use, without one.
+    /// The substitutions whose value is a text. The save can also list every
+    /// other `$VAR$` that a template may use, without a value.
     pub variables: &'bump [CountryNameVariable<'bump>],
 }
 
@@ -561,7 +561,8 @@ impl<'bump> ArenaDeserialize<'bump> for CountryNameOverride<'bump> {
 
         #[derive(Debug, ArenaDeserialize)]
         struct ValueBlock<'bump> {
-            key: BStr<'bump>,
+            // A value without a key is not a text.
+            key: Option<BStr<'bump>>,
         }
 
         let block = match StringOr::<OverrideBlock>::deserialize_in_arena(deserializer, allocator)?
@@ -575,7 +576,7 @@ impl<'bump> ArenaDeserialize<'bump> for CountryNameOverride<'bump> {
         let variables = block.variables.iter().filter_map(|x| {
             let value = match x.value.as_ref()? {
                 StringOr::String(key) => *key,
-                StringOr::Block(block) => block.key,
+                StringOr::Block(block) => block.key?,
             };
             Some(CountryNameVariable { key: x.key, value })
         });
