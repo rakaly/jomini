@@ -273,8 +273,8 @@ impl From<DiplomaticRelationRaw> for DiplomaticRelation {
 pub enum DiplomaticRelationKind {
     /// A mutual relation.
     Alliance,
-    /// A one-way relation. It is likely that `first` guarantees `second`, but no other record in
-    /// the save proves the direction.
+    /// A one-way relation. It is likely that `first` guarantees `second`, but
+    /// no other record in the save proves the direction.
     Guarantee,
     #[serde(other)]
     Other,
