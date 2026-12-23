@@ -1,7 +1,8 @@
 use proc_macro::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::{
-    Data, DeriveInput, Fields, LifetimeParam, Lit, Meta, Type, ext::IdentExt, parse_macro_input,
+    Data, DeriveInput, Fields, LifetimeParam, LitStr, Token, Type, ext::IdentExt,
+    meta::ParseNestedMeta, parse_macro_input,
 };
 
 #[proc_macro_derive(ArenaDeserialize, attributes(arena))]
@@ -650,44 +651,43 @@ fn join_words(variant: &str, separator: char, upper: bool) -> String {
     out
 }
 
+/// Call `parse` for each item of the `#[arena(...)]` attributes.
+fn parse_arena_attributes(
+    attrs: &[syn::Attribute],
+    mut parse: impl FnMut(&ParseNestedMeta) -> syn::Result<()>,
+) -> syn::Result<()> {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("arena"))
+        .try_for_each(|attr| attr.parse_nested_meta(|meta| parse(&meta)))
+}
+
+/// Parse the string literal in `name = "..."`.
+fn parse_string(meta: &ParseNestedMeta) -> syn::Result<LitStr> {
+    meta.value()?.parse()
+}
+
+/// Set an attribute that can occur only once.
+fn set_once<T>(slot: &mut Option<T>, value: T, meta: &ParseNestedMeta) -> syn::Result<()> {
+    if slot.replace(value).is_some() {
+        let name = meta.path.to_token_stream();
+        return Err(meta.error(format_args!("duplicate {name}")));
+    }
+    Ok(())
+}
+
 fn parse_enum_attributes(input: &DeriveInput) -> syn::Result<Option<RenameRule>> {
     let mut rename_all = None;
-    for attr in &input.attrs {
-        if !attr.path().is_ident("arena") {
-            continue;
+    parse_arena_attributes(&input.attrs, |meta| {
+        if meta.path.is_ident("rename_all") {
+            let value = parse_string(meta)?;
+            let rule = RenameRule::parse(&value.value())
+                .ok_or_else(|| syn::Error::new_spanned(&value, "Unknown rename_all rule"))?;
+            set_once(&mut rename_all, rule, meta)
+        } else {
+            Err(meta.error("Unknown arena attribute"))
         }
-        let Meta::List(meta_list) = &attr.meta else {
-            return Err(syn::Error::new_spanned(
-                attr,
-                "Invalid arena attribute format",
-            ));
-        };
-        let nested = meta_list.parse_args_with(
-            syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated,
-        )?;
-        for meta in nested {
-            match &meta {
-                Meta::NameValue(nv) if nv.path.is_ident("rename_all") => {
-                    let syn::Expr::Lit(syn::ExprLit {
-                        lit: Lit::Str(s), ..
-                    }) = &nv.value
-                    else {
-                        return Err(syn::Error::new_spanned(
-                            &nv.value,
-                            "rename_all expects a string literal",
-                        ));
-                    };
-                    rename_all =
-                        Some(RenameRule::parse(&s.value()).ok_or_else(|| {
-                            syn::Error::new_spanned(s, "Unknown rename_all rule")
-                        })?);
-                }
-                _ => {
-                    return Err(syn::Error::new_spanned(meta, "Unknown arena attribute"));
-                }
-            }
-        }
-    }
+    })?;
     Ok(rename_all)
 }
 
@@ -699,42 +699,16 @@ struct VariantAttributes {
 fn parse_variant_attributes(variant: &syn::Variant) -> syn::Result<VariantAttributes> {
     let mut rename = None;
     let mut other = false;
-    for attr in &variant.attrs {
-        if !attr.path().is_ident("arena") {
-            continue;
+    parse_arena_attributes(&variant.attrs, |meta| {
+        if meta.path.is_ident("rename") {
+            set_once(&mut rename, parse_string(meta)?.value(), meta)
+        } else if meta.path.is_ident("other") {
+            other = true;
+            Ok(())
+        } else {
+            Err(meta.error("Unknown arena attribute"))
         }
-        let Meta::List(meta_list) = &attr.meta else {
-            return Err(syn::Error::new_spanned(
-                attr,
-                "Invalid arena attribute format",
-            ));
-        };
-        let nested = meta_list.parse_args_with(
-            syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated,
-        )?;
-        for meta in nested {
-            match &meta {
-                Meta::NameValue(nv) if nv.path.is_ident("rename") => {
-                    let syn::Expr::Lit(syn::ExprLit {
-                        lit: Lit::Str(s), ..
-                    }) = &nv.value
-                    else {
-                        return Err(syn::Error::new_spanned(
-                            &nv.value,
-                            "rename expects a string literal",
-                        ));
-                    };
-                    rename = Some(s.value());
-                }
-                Meta::Path(path) if path.is_ident("other") => {
-                    other = true;
-                }
-                _ => {
-                    return Err(syn::Error::new_spanned(meta, "Unknown arena attribute"));
-                }
-            }
-        }
-    }
+    })?;
     Ok(VariantAttributes { rename, other })
 }
 
@@ -798,6 +772,7 @@ enum DefaultFallback {
 
 struct FieldInfo {
     ident: syn::Ident,
+    /// The key of the field in the data.
     name: String,
     ty: syn::Type,
     aliases: Vec<String>,
@@ -811,90 +786,38 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
     // The field is also a local variable of the impl, which must not hide a
     // function of the same name in `default = "path"`.
     ident.set_span(ident.span().resolved_at(proc_macro2::Span::mixed_site()));
-    let name = ident.unraw().to_string();
-    let ty = field.ty.clone();
+    let mut rename = None;
     let mut aliases = Vec::new();
     let mut default = None;
     let mut deserialize_with = None;
     let mut duplicated = false;
-    let mut set_default = |fallback, attr: &dyn ToTokens| {
-        if default.replace(fallback).is_some() {
-            return Err(syn::Error::new_spanned(attr, "duplicate default"));
+    parse_arena_attributes(&field.attrs, |meta| {
+        if meta.path.is_ident("rename") {
+            set_once(&mut rename, parse_string(meta)?.value(), meta)
+        } else if meta.path.is_ident("alias") {
+            aliases.push(parse_string(meta)?.value());
+            Ok(())
+        } else if meta.path.is_ident("default") {
+            let fallback = if meta.input.peek(Token![=]) {
+                DefaultFallback::Path(parse_string(meta)?.parse()?)
+            } else {
+                DefaultFallback::Trait
+            };
+            set_once(&mut default, fallback, meta)
+        } else if meta.path.is_ident("deserialize_with") {
+            set_once(&mut deserialize_with, parse_string(meta)?.parse()?, meta)
+        } else if meta.path.is_ident("duplicated") {
+            duplicated = true;
+            Ok(())
+        } else {
+            Err(meta.error("Unknown arena attribute"))
         }
-        Ok(())
-    };
-
-    for attr in &field.attrs {
-        if attr.path().is_ident("arena") {
-            match &attr.meta {
-                Meta::List(meta_list) => {
-                    let nested = meta_list.parse_args_with(
-                        syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated,
-                    )?;
-
-                    for meta in nested {
-                        match meta {
-                            Meta::NameValue(nv) if nv.path.is_ident("alias") => {
-                                if let syn::Expr::Lit(syn::ExprLit {
-                                    lit: Lit::Str(s), ..
-                                }) = &nv.value
-                                {
-                                    aliases.push(s.value());
-                                }
-                            }
-                            Meta::Path(path) if path.is_ident("default") => {
-                                set_default(DefaultFallback::Trait, &path)?;
-                            }
-                            Meta::NameValue(nv) if nv.path.is_ident("default") => {
-                                let syn::Expr::Lit(syn::ExprLit {
-                                    lit: Lit::Str(s), ..
-                                }) = &nv.value
-                                else {
-                                    return Err(syn::Error::new_spanned(
-                                        &nv.value,
-                                        "default expects a string literal",
-                                    ));
-                                };
-                                set_default(DefaultFallback::Path(s.parse()?), &nv)?;
-                            }
-                            Meta::NameValue(nv) if nv.path.is_ident("deserialize_with") => {
-                                if let syn::Expr::Lit(syn::ExprLit {
-                                    lit: Lit::Str(s), ..
-                                }) = &nv.value
-                                {
-                                    deserialize_with =
-                                        Some(syn::parse_str::<syn::Path>(&s.value())?);
-                                }
-                            }
-                            Meta::Path(path) if path.is_ident("duplicated") => {
-                                duplicated = true;
-                            }
-                            _ => {
-                                return Err(syn::Error::new_spanned(
-                                    meta,
-                                    "Unknown arena attribute",
-                                ));
-                            }
-                        }
-                    }
-                }
-                Meta::Path(path) if path.is_ident("default") => {
-                    set_default(DefaultFallback::Trait, path)?;
-                }
-                _ => {
-                    return Err(syn::Error::new_spanned(
-                        attr,
-                        "Invalid arena attribute format",
-                    ));
-                }
-            }
-        }
-    }
+    })?;
 
     Ok(FieldInfo {
+        name: rename.unwrap_or_else(|| ident.unraw().to_string()),
         ident,
-        name,
-        ty,
+        ty: field.ty.clone(),
         aliases,
         default,
         deserialize_with,
