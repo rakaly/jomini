@@ -1,12 +1,13 @@
+use crate::Eu5Date;
 use crate::models::GoodAmounts;
 use crate::models::ReligionId;
 use crate::models::bstr::BStr;
-use crate::models::{Color, LocationId, de::Maybe};
-use arena_serde::{ArenaDeserialize, ArenaSeed};
-use serde::{
-    Deserialize, Deserializer,
-    de::{self, DeserializeSeed, IgnoredAny, value::MapAccessDeserializer},
+use crate::models::{
+    CharacterId, Color, LocationId,
+    de::{Maybe, StringOr, deserialize_pairs_opt},
 };
+use arena_serde::{ArenaDeserialize, ArenaSeed};
+use serde::{Deserialize, Deserializer, de::DeserializeSeed};
 use std::ops::IndexMut;
 use std::{collections::HashMap, fmt, num::NonZeroU32, ops::Index};
 
@@ -226,6 +227,60 @@ impl<'bump> Default for CountryEconomy<'bump> {
     }
 }
 
+/// Who rules a country. The ruler of a union or a fiefdom can belong to another
+/// country in the character record, so look up the character from here.
+///
+/// A country without land can keep an heir or a regent that the character
+/// database no longer has.
+#[derive(Debug, Clone, Default, ArenaDeserialize)]
+pub struct Government<'bump> {
+    /// `None` during a regency, except an `expedition_regency`: the ruler is
+    /// away but keeps the reign while the regent governs.
+    /// [`models::RulerTermManager::open_term`](crate::models::RulerTermManager::open_term)
+    /// has the start of the reign.
+    pub ruler: Option<CharacterId>,
+    /// `None` for most republics and for a ruler without an heir.
+    pub heir: Option<CharacterId>,
+    /// The kind of the regency that runs now, such as `consort_regency`.
+    pub regency: Option<BStr<'bump>>,
+    /// The character that governs during a regency.
+    #[arena(alias = "active_regent")]
+    pub regent: Option<CharacterId>,
+    /// The start of the latest regency. The save keeps it after a regency
+    /// ends, so check `regency` first.
+    #[arena(alias = "start_regency_date")]
+    pub regency_start_date: Option<Eu5Date>,
+}
+
+/// What a country pays for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ArenaDeserialize)]
+pub enum MaintenanceKind {
+    #[arena(rename = "CourtMaintenance")]
+    Court,
+    /// Regiments, without mercenaries.
+    #[arena(rename = "ArmyMaintenance")]
+    Army,
+    #[arena(rename = "NavyMaintenance")]
+    Navy,
+    #[arena(rename = "FortMaintenance")]
+    Fort,
+    #[arena(rename = "CulturalMaintenance")]
+    Cultural,
+    #[arena(rename = "DiplomaticMaintenance")]
+    Diplomatic,
+    #[arena(rename = "FoodMaintenance")]
+    Food,
+    #[arena(rename = "ColonialMaintenance")]
+    Colonial,
+    #[arena(rename = "ExplorationMaintenance")]
+    Exploration,
+    /// Buildings, the sum of [`models::Building::upkeep`](crate::models::Building::upkeep).
+    #[arena(rename = "UpkeepMaintenance")]
+    Buildings,
+    #[arena(other)]
+    Other,
+}
+
 #[derive(Debug, Clone, ArenaDeserialize)]
 pub struct Country<'bump> {
     pub country_name: CountryName<'bump>,
@@ -236,6 +291,12 @@ pub struct Country<'bump> {
     #[arena(default)]
     pub flag: Option<BStr<'bump>>,
     pub capital: Option<LocationId>,
+    /// Whether the game made the country during play. The form of its tag does
+    /// not tell.
+    #[arena(default, alias = "dyn")]
+    pub dynamic: bool,
+    #[arena(default)]
+    pub government: Government<'bump>,
     #[arena(default)]
     pub historical_population: &'bump [f64],
     #[arena(default)]
@@ -263,8 +324,20 @@ pub struct Country<'bump> {
     /// Added in 1.4.
     #[arena(default)]
     pub last_months_tariff_income: f64,
+    /// The profit of all trades in a month less their costs, in ducats. It can
+    /// be negative. Income has it only when it is positive.
+    ///
+    /// 0 when the save omits it, which is a country without trade. Some 1.3
+    /// saves omit it for every country.
     #[arena(default)]
     pub monthly_trade_balance: f64,
+    /// What the country spent in the last closed month by kind, in ducats. A
+    /// kind that cost nothing is left out. `economy.expense` also has costs
+    /// that no kind covers, such as interest and payments to an overlord.
+    ///
+    /// Added in 1.4.
+    #[arena(default, deserialize_with = "deserialize_pairs_opt")]
+    pub last_month_maintenance: Option<&'bump [(MaintenanceKind, f64)]>,
     #[arena(default)]
     pub monthly_trade_value: f64,
     #[arena(default)]
@@ -366,7 +439,7 @@ impl Country<'_> {
 ///    }
 /// }
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CountryName<'bump> {
     Tag(BStr<'bump>),
     Object(CountryNameObject<'bump>),
@@ -384,7 +457,7 @@ impl<'bump> CountryName<'bump> {
 }
 
 /// The `key` map inside a `country_name` object, e.g. `key={ "Adjective"="YMT_ADJ" }`.
-#[derive(Debug, Clone, Default, ArenaDeserialize)]
+#[derive(Debug, Clone, PartialEq, Default, ArenaDeserialize)]
 pub struct CountryNameKeys<'bump> {
     #[arena(default, alias = "Adjective")]
     pub adjective: Option<BStr<'bump>>,
@@ -402,15 +475,12 @@ impl<'bump> CountryNameKeys<'bump> {
 ///
 /// `Base` can also be a full country-name object (e.g. `Base={ name="ASK" override_name=... }`);
 /// in that case the inner `name` field is extracted as the base tag.
-#[derive(Debug, Clone, Default, ArenaDeserialize)]
+#[derive(Debug, Clone, PartialEq, Default, ArenaDeserialize)]
 pub struct CountryNameBases<'bump> {
     #[arena(default, alias = "Base", deserialize_with = "deserialize_base")]
     pub base: Option<BStr<'bump>>,
 }
 
-/// Accepts a bare tag string or a `{ name=... }` country-name object as a base tag.
-/// Returns the name field of the object, or the string itself.
-/// Sequences (binary-encoding of objects) are drained and return `None`.
 fn deserialize_base<'de, 'bump, D>(
     deserializer: D,
     allocator: &'bump arena_serde::Arena,
@@ -418,35 +488,15 @@ fn deserialize_base<'de, 'bump, D>(
 where
     D: Deserializer<'de>,
 {
-    struct Visitor<'bump>(&'bump arena_serde::Arena);
-    impl<'de, 'bump> de::Visitor<'de> for Visitor<'bump> {
-        type Value = Option<BStr<'bump>>;
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("base tag string or object")
-        }
-        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            Ok(Some(BStr::new(self.0.alloc_slice_copy(v.as_bytes()))))
-        }
-        fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
-            Ok(Some(BStr::new(self.0.alloc_slice_copy(v.as_bytes()))))
-        }
-        fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
-            Ok(Some(BStr::new(self.0.alloc_slice_copy(v))))
-        }
-        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-            let obj =
-                CountryNameObject::deserialize_in_arena(MapAccessDeserializer::new(map), self.0)?;
-            Ok(obj.name)
-        }
-        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            while seq.next_element::<IgnoredAny>()?.is_some() {}
-            Ok(None)
-        }
-    }
-    deserializer.deserialize_any(Visitor(allocator))
+    Ok(
+        match CountryName::deserialize_in_arena(deserializer, allocator)? {
+            CountryName::Tag(tag) => Some(tag),
+            CountryName::Object(obj) => obj.name,
+        },
+    )
 }
 
-#[derive(Debug, Clone, ArenaDeserialize)]
+#[derive(Debug, Clone, PartialEq, ArenaDeserialize)]
 pub struct CountryNameObject<'bump> {
     /// Absent for placeholder countries (e.g. "Paradox Country" which only has a `key`).
     #[arena(default)]
@@ -466,21 +516,26 @@ pub struct CountryNameObject<'bump> {
 }
 
 /// Loc key plus optional `$VAR$` substitutions for the resolved template.
-#[derive(Debug, Clone, ArenaDeserialize)]
+///
+/// The save has a bare string when there are no substitutions.
+#[derive(Debug, Clone, PartialEq)]
 pub struct CountryNameOverride<'bump> {
     pub key: BStr<'bump>,
-    #[arena(default)]
+    /// The substitutions whose value is a text. The save can also list every
+    /// other `$VAR$` that a template may use, without a value.
     pub variables: &'bump [CountryNameVariable<'bump>],
 }
 
-#[derive(Debug, Clone, ArenaDeserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CountryNameVariable<'bump> {
     pub key: BStr<'bump>,
+    /// A localization key, or a text that needs no localization, such as the
+    /// number in `value={ key="0" text=no }`. A value can have substitutions
+    /// of its own, which are not kept.
     pub value: BStr<'bump>,
 }
 
-/// Accepts a bare string, a `{ key=... variables={...} }` object, or a seq
-/// (binary-encoding variant, which yields `None`).
+/// A block without a `key` names nothing, so it is `None`.
 fn deserialize_override<'de, 'bump, D>(
     deserializer: D,
     allocator: &'bump arena_serde::Arena,
@@ -488,35 +543,41 @@ fn deserialize_override<'de, 'bump, D>(
 where
     D: Deserializer<'de>,
 {
-    struct Visitor<'bump>(&'bump arena_serde::Arena);
-    impl<'de, 'bump> de::Visitor<'de> for Visitor<'bump> {
-        type Value = Option<CountryNameOverride<'bump>>;
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("string, object with key field, or sequence")
-        }
-        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            self.visit_bytes(v.as_bytes())
-        }
-        fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
-            self.visit_bytes(v.as_bytes())
-        }
-        fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
-            Ok(Some(CountryNameOverride {
-                key: BStr::new(self.0.alloc_slice_copy(v)),
-                variables: &[],
-            }))
-        }
-        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-            let obj =
-                CountryNameOverride::deserialize_in_arena(MapAccessDeserializer::new(map), self.0)?;
-            Ok(Some(obj))
-        }
-        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-            while seq.next_element::<IgnoredAny>()?.is_some() {}
-            Ok(None)
-        }
+    #[derive(ArenaDeserialize)]
+    struct OverrideBlock<'bump> {
+        key: Option<BStr<'bump>>,
+        #[arena(default)]
+        variables: &'bump [VariableBlock<'bump>],
     }
-    deserializer.deserialize_any(Visitor(allocator))
+
+    #[derive(Debug, ArenaDeserialize)]
+    struct VariableBlock<'bump> {
+        key: Option<BStr<'bump>>,
+        value: Option<StringOr<'bump, ValueBlock<'bump>>>,
+    }
+
+    #[derive(Debug, ArenaDeserialize)]
+    struct ValueBlock<'bump> {
+        // A value without a key is not a text.
+        key: Option<BStr<'bump>>,
+    }
+
+    let (key, variables) =
+        match StringOr::<OverrideBlock>::deserialize_in_arena(deserializer, allocator)? {
+            StringOr::String(key) => (Some(key), &[][..]),
+            StringOr::Block(block) => (block.key, block.variables),
+        };
+    let variables = variables.iter().filter_map(|x| {
+        let value = match x.value.as_ref()? {
+            StringOr::String(key) => *key,
+            StringOr::Block(block) => block.key?,
+        };
+        Some(CountryNameVariable { key: x.key?, value })
+    });
+    Ok(key.map(|key| CountryNameOverride {
+        key,
+        variables: bumpalo::collections::Vec::from_iter_in(variables, allocator).into_bump_slice(),
+    }))
 }
 
 #[derive(Debug, Clone, ArenaDeserialize)]
@@ -808,53 +869,12 @@ impl<'bump> ArenaDeserialize<'bump> for CountryName<'bump> {
     where
         D: Deserializer<'de>,
     {
-        struct CountryNameVisitor<'bump>(&'bump arena_serde::Arena);
-        impl<'de, 'bump> serde::de::Visitor<'de> for CountryNameVisitor<'bump> {
-            type Value = CountryName<'bump>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a country name")
-            }
-
-            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                self.visit_bytes(v.as_bytes())
-            }
-
-            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                self.visit_bytes(v.as_bytes())
-            }
-
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                self.visit_str(&v)
-            }
-
-            fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                Ok(CountryName::Tag(BStr::new(self.0.alloc_slice_copy(v))))
-            }
-
-            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-            where
-                A: serde::de::MapAccess<'de>,
-            {
-                let deser = MapAccessDeserializer::new(map);
-                let country = CountryNameObject::deserialize_in_arena(deser, self.0)?;
-                Ok(CountryName::Object(country))
-            }
-        }
-
-        deserializer.deserialize_map(CountryNameVisitor(allocator))
+        Ok(
+            match StringOr::deserialize_in_arena(deserializer, allocator)? {
+                StringOr::String(tag) => CountryName::Tag(tag),
+                StringOr::Block(object) => CountryName::Object(object),
+            },
+        )
     }
 }
 
@@ -1163,6 +1183,28 @@ mod tests {
         assert_eq!(on.variables.len(), 2);
         assert_eq!(on.variables[1].key.to_str(), "SUFFIX");
         assert_eq!(on.variables[1].value.to_str(), "b");
+    }
+
+    #[test]
+    fn country_name_override_without_keys() {
+        let allocator = arena_serde::Arena::new();
+        let name = deserialize_country_name(
+            r#"country_name={
+                name="CLR"
+                override_name={ }
+                override_adj={ key="ADJ_KEY" variables={ { value="a" } { key="ADJ" value="b" } } }
+            }"#,
+            &allocator,
+        );
+        let CountryName::Object(obj) = name else {
+            panic!("expected Object")
+        };
+        assert_eq!(obj.name.unwrap().to_str(), "CLR");
+        assert_eq!(obj.override_name, None);
+        let adj = obj.override_adj.unwrap();
+        assert_eq!(adj.key.to_str(), "ADJ_KEY");
+        assert_eq!(adj.variables.len(), 1);
+        assert_eq!(adj.variables[0].key.to_str(), "ADJ");
     }
 
     #[test]

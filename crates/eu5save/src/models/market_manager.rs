@@ -1,7 +1,7 @@
 use crate::models::bstr::BStr;
 use crate::models::de::Maybe;
 use crate::models::{
-    Color, CountryId, LocationId, de::deserialize_vec_pair_arena_required, deserialize_vec_capacity,
+    Color, CountryId, LocationId, de::deserialize_pairs, deserialize_vec_capacity,
 };
 use arena_serde::{ArenaDeserialize, ArenaSeed};
 use core::fmt;
@@ -86,15 +86,15 @@ pub struct MarketDatabase<'bump> {
 }
 
 impl MarketDatabase<'_> {
-    pub fn iter(&self) -> impl Iterator<Item = &Market<'_>> {
-        self.values.iter().filter_map(|x| x.as_ref())
+    /// Returns an iterator over all markets in the database and their IDs
+    pub fn iter(&self) -> impl Iterator<Item = (MarketId, &Market<'_>)> {
+        let entries = self.ids.iter().zip(self.values);
+        entries.filter_map(|(id, value)| Some((*id, value.as_ref()?)))
     }
 
-    pub fn iter_with_id(&self) -> impl Iterator<Item = (MarketId, &Market<'_>)> {
-        self.ids
-            .iter()
-            .zip(self.values.iter())
-            .filter_map(|(&id, v)| v.as_ref().map(|m| (id, m)))
+    /// Returns an iterator over all markets in the database
+    pub fn values(&self) -> impl Iterator<Item = &Market<'_>> {
+        self.values.iter().flatten()
     }
 }
 
@@ -256,13 +256,13 @@ where
     struct MarketGoodRaw<'bump> {
         #[arena(default)]
         price: f64,
-        #[arena(default, deserialize_with = "deserialize_market_good_breakdown")]
+        #[arena(default, deserialize_with = "deserialize_pairs")]
         supplied: &'bump [(BStr<'bump>, f64)],
-        #[arena(default, deserialize_with = "deserialize_market_good_breakdown")]
+        #[arena(default, deserialize_with = "deserialize_pairs")]
         production_supplied: &'bump [(BStr<'bump>, f64)],
-        #[arena(default, deserialize_with = "deserialize_market_good_breakdown")]
+        #[arena(default, deserialize_with = "deserialize_pairs")]
         demanded: &'bump [(BStr<'bump>, f64)],
-        #[arena(default, deserialize_with = "deserialize_market_good_breakdown")]
+        #[arena(default, deserialize_with = "deserialize_pairs")]
         taken: &'bump [(BStr<'bump>, f64)],
         #[arena(default)]
         impact: f64,
@@ -333,19 +333,6 @@ where
     }
 
     deserializer.deserialize_map(MarketGoodVisitor(allocator))
-}
-
-fn deserialize_market_good_breakdown<'de, 'bump, D>(
-    deserializer: D,
-    allocator: &'bump arena_serde::Arena,
-) -> Result<&'bump [(BStr<'bump>, f64)], D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Ok(
-        deserialize_vec_pair_arena_required::<_, BStr<'bump>, f64>(deserializer, allocator)?
-            .into_bump_slice(),
-    )
 }
 
 #[cfg(test)]

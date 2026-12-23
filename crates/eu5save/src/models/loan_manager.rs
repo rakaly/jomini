@@ -19,9 +19,15 @@ pub struct LoanDatabase<'bump> {
 }
 
 impl<'bump> LoanDatabase<'bump> {
+    /// Returns an iterator over all loans in the database and their IDs
+    pub fn iter(&self) -> impl Iterator<Item = (LoanId, &Loan)> {
+        let entries = self.ids.iter().zip(self.values);
+        entries.filter_map(|(id, value)| Some((*id, value.as_ref()?)))
+    }
+
     /// Returns an iterator over all loans in the database
-    pub fn iter(&self) -> impl Iterator<Item = &Loan> {
-        self.values.iter().filter_map(|x| x.as_ref())
+    pub fn values(&self) -> impl Iterator<Item = &Loan> {
+        self.values.iter().flatten()
     }
 }
 

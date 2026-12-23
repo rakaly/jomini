@@ -11,7 +11,7 @@ pub struct ReligionManager<'bump> {
 }
 
 impl<'bump> ReligionManager<'bump> {
-    pub fn lookup(&self, id: ReligionId) -> Option<&Religion<'bump>> {
+    pub fn get(&self, id: ReligionId) -> Option<&Religion<'bump>> {
         if let Some(x) = self.database.ids.get(id.value() as usize)
             && *x == id
         {
@@ -33,8 +33,13 @@ pub struct ReligionDatabase<'bump> {
 }
 
 impl<'bump> ReligionDatabase<'bump> {
+    /// Returns an iterator over all religions in the database and their IDs
+    pub fn iter(&self) -> impl Iterator<Item = (ReligionId, &Religion<'bump>)> {
+        self.ids.iter().copied().zip(self.values)
+    }
+
     /// Returns an iterator over all religions in the database
-    pub fn iter(&self) -> impl Iterator<Item = &Religion<'bump>> {
+    pub fn values(&self) -> impl Iterator<Item = &Religion<'bump>> {
         self.values.iter()
     }
 }

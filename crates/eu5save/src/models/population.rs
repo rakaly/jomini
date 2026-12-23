@@ -47,7 +47,9 @@ pub struct Population {
     pub kind: PopulationType,
     #[jomini(default)]
     pub size: f64,
-    #[jomini(default)]
+    /// 0.0 to 1.0. The game omits the value of a fully satisfied pop, so a
+    /// missing one is 1. It does write 0.
+    #[jomini(default = "fully_satisfied")]
     pub satisfaction: f64,
     #[jomini(default)]
     pub literacy: f64,
@@ -57,6 +59,10 @@ pub struct Population {
     pub religion: ReligionId,
     #[jomini(default)]
     pub culture: Option<CultureId>,
+}
+
+fn fully_satisfied() -> f64 {
+    1.0
 }
 
 pub(crate) struct PopDatabaseVisitor<'bump>(&'bump arena_serde::Arena);
@@ -160,8 +166,32 @@ impl<'bump> PopDatabase<'bump> {
         self.ids.is_empty()
     }
 
-    pub fn lookup(&self, id: PopId) -> Option<&Population> {
+    pub fn get(&self, id: PopId) -> Option<&Population> {
         let idx = self.lookup.get(&id)?;
         self.values.get(*idx)?.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jomini::{TextDeserializer, Utf8Encoding};
+
+    #[test]
+    fn omitted_satisfaction_is_full() {
+        let data = "database={
+            1={ type=nobles size=0.5 }
+            2={ type=nobles size=0.5 satisfaction=0 }
+        }";
+        let arena = arena_serde::Arena::new();
+        let mut deserializer = TextDeserializer::from_slice(data.as_bytes(), Utf8Encoding::new());
+        let population =
+            PopulationDirectory::deserialize_in_arena(&mut deserializer, &arena).unwrap();
+        let satisfaction = |id| {
+            let pop = population.database.get(PopId::new(id)).unwrap();
+            pop.satisfaction
+        };
+        assert_eq!(satisfaction(1), 1.0);
+        assert_eq!(satisfaction(2), 0.0);
     }
 }

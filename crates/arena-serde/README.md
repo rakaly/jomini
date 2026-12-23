@@ -83,6 +83,7 @@ Field attributes:
 
 - `#[arena(alias = "name")]`: accept another key for the field.
 - `#[arena(default)]`: use `Default` when the key is missing.
+- `#[arena(default = "path")]`: call `path()` when the key is missing.
 - `#[arena(deserialize_with = "path")]`: call `path(deserializer, &arena)` for the field.
 - `#[arena(duplicated)]`: collect every occurrence of the key into a `&'bump [T]` field.
 

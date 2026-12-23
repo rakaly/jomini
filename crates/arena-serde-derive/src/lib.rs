@@ -1,5 +1,5 @@
 use proc_macro::{Span, TokenStream};
-use quote::{format_ident, quote};
+use quote::{ToTokens, format_ident, quote};
 use syn::{Data, DeriveInput, Fields, LifetimeParam, Lit, Meta, Type, parse_macro_input};
 
 #[proc_macro_derive(ArenaDeserialize, attributes(arena))]
@@ -192,11 +192,23 @@ fn expand_struct_with_named_fields(
         .iter()
         .map(|info| {
             let field_name = &info.ident;
-            if info.duplicated {
+            if let (true, Some(DefaultFallback::Path(path))) = (info.duplicated, &info.default) {
+                quote! {
+                    let #field_name = if #field_name.is_empty() {
+                        #path()
+                    } else {
+                        #field_name.into_bump_slice()
+                    };
+                }
+            } else if info.duplicated {
                 quote! {
                     let #field_name = #field_name.into_bump_slice();
                 }
-            } else if info.has_default {
+            } else if let Some(DefaultFallback::Path(path)) = &info.default {
+                quote! {
+                    let #field_name = #field_name.unwrap_or_else(#path);
+                }
+            } else if info.default.is_some() {
                 quote! {
                     let #field_name = #field_name.unwrap_or_default();
                 }
@@ -761,24 +773,41 @@ impl ImplGenerics {
     }
 }
 
+/// What gives the value of a field when its key is missing.
+enum DefaultFallback {
+    /// `#[arena(default)]`
+    Trait,
+    /// `#[arena(default = "path")]`
+    Path(syn::ExprPath),
+}
+
 struct FieldInfo {
     ident: syn::Ident,
     name: String,
     ty: syn::Type,
     aliases: Vec<String>,
-    has_default: bool,
+    default: Option<DefaultFallback>,
     deserialize_with: Option<syn::Path>,
     duplicated: bool,
 }
 
 fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
-    let ident = field.ident.as_ref().unwrap().clone();
+    let mut ident = field.ident.as_ref().unwrap().clone();
+    // The field is also a local variable of the impl, which must not hide a
+    // function of the same name in `default = "path"`.
+    ident.set_span(ident.span().resolved_at(proc_macro2::Span::mixed_site()));
     let name = ident.to_string();
     let ty = field.ty.clone();
     let mut aliases = Vec::new();
-    let mut has_default = false;
+    let mut default = None;
     let mut deserialize_with = None;
     let mut duplicated = false;
+    let mut set_default = |fallback, attr: &dyn ToTokens| {
+        if default.replace(fallback).is_some() {
+            return Err(syn::Error::new_spanned(attr, "duplicate default"));
+        }
+        Ok(())
+    };
 
     for attr in &field.attrs {
         if attr.path().is_ident("arena") {
@@ -799,7 +828,19 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
                                 }
                             }
                             Meta::Path(path) if path.is_ident("default") => {
-                                has_default = true;
+                                set_default(DefaultFallback::Trait, &path)?;
+                            }
+                            Meta::NameValue(nv) if nv.path.is_ident("default") => {
+                                let syn::Expr::Lit(syn::ExprLit {
+                                    lit: Lit::Str(s), ..
+                                }) = &nv.value
+                                else {
+                                    return Err(syn::Error::new_spanned(
+                                        &nv.value,
+                                        "default expects a string literal",
+                                    ));
+                                };
+                                set_default(DefaultFallback::Path(s.parse()?), &nv)?;
                             }
                             Meta::NameValue(nv) if nv.path.is_ident("deserialize_with") => {
                                 if let syn::Expr::Lit(syn::ExprLit {
@@ -823,7 +864,7 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
                     }
                 }
                 Meta::Path(path) if path.is_ident("default") => {
-                    has_default = true;
+                    set_default(DefaultFallback::Trait, path)?;
                 }
                 _ => {
                     return Err(syn::Error::new_spanned(
@@ -840,7 +881,7 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
         name,
         ty,
         aliases,
-        has_default,
+        default,
         deserialize_with,
         duplicated,
     })

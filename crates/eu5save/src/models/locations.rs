@@ -1,6 +1,11 @@
 use crate::{
     Eu5Date,
-    models::{self, MarketId, ReligionId, countries::CountryId, countries::CountryTag},
+    models::{
+        self, EstateKind, MarketId, PopulationType, ReligionId,
+        countries::CountryId,
+        countries::CountryTag,
+        de::{deserialize_pairs, deserialize_pairs_opt, deserialize_vec_capacity},
+    },
 };
 use arena_serde::{ArenaDeserialize, ArenaSeed};
 use serde::{Deserialize, de};
@@ -105,6 +110,26 @@ pub struct Location<'bump> {
     pub owner: CountryId,
     #[arena(default)]
     pub controller: CountryId,
+    /// The owner before the last change of owner. The same as `owner` when no
+    /// other country had the location before. The country can be gone from the
+    /// save.
+    pub previous_owner: Option<CountryId>,
+    /// The date that `owner` took the location, or the start of the campaign.
+    ///
+    /// Every version records this and `previous_owner`, and unlike
+    /// `ownership_history` they include the changes of civil wars and revolts.
+    pub last_owner_change: Option<Eu5Date>,
+    /// The countries that have a core on the location, mostly one.
+    #[arena(default, deserialize_with = "deserialize_vec_capacity::<_, _, 1>")]
+    pub cores: &'bump [CountryId],
+    /// How far each country has integrated the location. The owner has one
+    /// entry, and earlier owners can keep theirs.
+    #[arena(
+        default,
+        alias = "integration_data",
+        deserialize_with = "deserialize_vec_capacity::<_, _, 1>"
+    )]
+    pub integration: &'bump [LocationIntegration],
     pub religion: Option<ReligionId>,
     #[arena(default)]
     pub control: f64, // 0.0 to 1.0
@@ -125,20 +150,56 @@ pub struct Location<'bump> {
     pub proximity: f64, // 0.0 to 100.0
     #[arena(default)]
     pub local_proximity_propagation: f64,
+    /// The tax base: what can be taxed each month after control, in ducats.
     #[arena(default)]
     pub tax: f64,
+    /// `tax` by estate. Empty where control is 0.
+    #[arena(default, deserialize_with = "deserialize_pairs")]
+    pub estate_tax: &'bump [(EstateKind, f64)],
+    /// The wealth: what could be taxed each month at full control, in ducats.
     #[arena(default)]
     pub possible_tax: f64,
+    /// `possible_tax` by estate. `None` when the save omits it, as 1.0 does for
+    /// every location and later versions do where there is no wealth.
+    #[arena(default, deserialize_with = "deserialize_pairs_opt")]
+    pub estate_possible_tax: Option<&'bump [(EstateKind, f64)]>,
     pub raw_material: Option<models::GoodName<'bump>>,
     #[arena(default)]
     pub rank: LocationRank,
-    /// Every owner the location has had, in date order. The `owner` field above
-    /// is the current owner, and this is the historical source for a map at a
-    /// past date.
+    /// The owners that the location has had since 1.4, in date order. The
+    /// `owner` field above is the current owner, and this is the historical
+    /// source for a map at a past date. Most changes made by a civil war or a
+    /// revolt are missing.
     #[arena(default)]
     pub ownership_history: &'bump [LocationOwnership<'bump>],
     /// Key of the location's province in [`models::Gamestate::provinces`].
     pub province: Option<u32>,
+}
+
+/// One entry of [`Location::integration`].
+#[derive(Debug, Clone, Copy, PartialEq, ArenaDeserialize)]
+pub struct LocationIntegration {
+    #[arena(default, alias = "integration_owner")]
+    pub country: CountryId,
+    #[arena(alias = "integration")]
+    pub state: IntegrationState,
+    /// 0.0 to 100.0. The way out of [`IntegrationState::Conquered`]. It means
+    /// nothing in the other states. The game omits a progress of 0, so a
+    /// conquered location without one is at 0, such as one just taken.
+    #[arena(alias = "integration_progress")]
+    pub progress: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ArenaDeserialize)]
+#[arena(rename_all = "snake_case")]
+pub enum IntegrationState {
+    Conquered,
+    Integrated,
+    Core,
+    Colonized,
+    None,
+    #[arena(other)]
+    Other,
 }
 
 /// One entry of a [`Location::ownership_history`].
@@ -177,30 +238,217 @@ pub struct LocationPopulation<'bump> {
     #[arena(default)]
     pub changes: PopulationChanges<'bump>,
     /// `None` when the save omits the statistics.
-    pub pop_stats: Option<PopStats>,
+    pub pop_stats: Option<PopStats<'bump>>,
 }
 
-/// Statistics of the pop types that work raw materials or make subsistence
-/// goods. Tribesmen are left out: they do neither.
-#[derive(Debug, Default, ArenaDeserialize)]
-pub struct PopStats {
-    #[arena(default)]
+/// Statistics by pop type.
+#[derive(Debug, Default)]
+pub struct PopStats<'bump> {
+    /// The employment of the pop types that work raw materials or make
+    /// subsistence goods. Tribesmen are left out: they do neither.
     pub peasants: PopTypeStats,
-    #[arena(default)]
     pub laborers: PopTypeStats,
-    #[arena(default)]
     pub slaves: PopTypeStats,
+    /// What the last month changed, for all pop types and causes. This is the
+    /// complete record: [`LocationPopulation::changes`] leaves out promotions
+    /// and demotions that cancel.
+    ///
+    /// Moves from one pop type to another are two changes, and so are most
+    /// conversions and assimilations, so they add up to about 0.
+    pub changes: &'bump [PopTypeChange],
 }
 
 /// Amounts of one pop type, in the unit of [`models::Population::size`].
-#[derive(Debug, Default, ArenaDeserialize)]
+#[derive(Debug, Default)]
 pub struct PopTypeStats {
     /// Working the location's raw material.
-    #[arena(default)]
     pub employed_in_rgo: f64,
     /// Without work. Unemployed peasants make subsistence (`Base`) goods.
-    #[arena(default)]
     pub unemployed: f64,
+}
+
+/// The change of one pop type from one cause in the last month.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PopTypeChange {
+    pub kind: PopulationType,
+    pub cause: PopulationChangeCause,
+    /// Below 0 for a loss, in the unit of [`models::Population::size`].
+    pub change: f64,
+}
+
+/// Why the number of people changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+pub enum PopulationChangeCause {
+    /// Births less deaths, so it can be below 0.
+    Reproduction,
+    MigrationIn,
+    MigrationOut,
+    MigrationOutDiscrimination,
+    PromotionIn,
+    PromotionOut,
+    DemotionIn,
+    DemotionOut,
+    Assimilation,
+    AssimilationCabinet,
+    Conversion,
+    ConversionBuilding,
+    ConversionCabinet,
+    Starvation,
+    Military,
+    Disease,
+    LeviesIn,
+    LeviesOut,
+    Mercenaries,
+    SlaveTrade,
+    InternalSlaveTrade,
+    Enslaved,
+    LiberatedSlaves,
+    BuildingIn,
+    Movement,
+    AntiMovement,
+    Events,
+    #[serde(other)]
+    Other,
+}
+
+impl<'bump> ArenaDeserialize<'bump> for PopStats<'bump> {
+    fn deserialize_in_arena<'de, D>(
+        deserializer: D,
+        allocator: &'bump arena_serde::Arena,
+    ) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        struct PopStatsVisitor<'bump>(&'bump arena_serde::Arena);
+
+        impl<'de, 'bump> de::Visitor<'de> for PopStatsVisitor<'bump> {
+            type Value = PopStats<'bump>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a map of pop types to statistics")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut result = PopStats::default();
+                let mut changes = Vec::new();
+                while let Some(kind) = map.next_key()? {
+                    let stats = map.next_value_seed(PopTypeStatsSeed {
+                        kind,
+                        changes: &mut changes,
+                    })?;
+                    match kind {
+                        PopulationType::Peasants => result.peasants = stats,
+                        PopulationType::Laborers => result.laborers = stats,
+                        PopulationType::Slaves => result.slaves = stats,
+                        _ => {}
+                    }
+                }
+                result.changes = self.0.alloc_slice_copy(&changes);
+                Ok(result)
+            }
+        }
+
+        deserializer.deserialize_map(PopStatsVisitor(allocator))
+    }
+}
+
+/// Reads the statistics of one pop type, and adds its changes to those of the
+/// location.
+struct PopTypeStatsSeed<'a> {
+    kind: PopulationType,
+    changes: &'a mut Vec<PopTypeChange>,
+}
+
+impl<'de> de::DeserializeSeed<'de> for PopTypeStatsSeed<'_> {
+    type Value = PopTypeStats;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> de::Visitor<'de> for PopTypeStatsSeed<'_> {
+    type Value = PopTypeStats;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("the statistics of a pop type")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: de::MapAccess<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            EmployedInRgo,
+            Unemployed,
+            Changes,
+            #[serde(other)]
+            Other,
+        }
+
+        let mut stats = PopTypeStats::default();
+        while let Some(field) = map.next_key()? {
+            match field {
+                Field::EmployedInRgo => stats.employed_in_rgo = map.next_value()?,
+                Field::Unemployed => stats.unemployed = map.next_value()?,
+                Field::Changes => map.next_value_seed(PopTypeChangesSeed {
+                    kind: self.kind,
+                    changes: self.changes,
+                })?,
+                Field::Other => {
+                    map.next_value::<de::IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(stats)
+    }
+}
+
+/// Reads causes and their changes, `{ Reproduction=0.00575 ... }`.
+struct PopTypeChangesSeed<'a> {
+    kind: PopulationType,
+    changes: &'a mut Vec<PopTypeChange>,
+}
+
+impl<'de> de::DeserializeSeed<'de> for PopTypeChangesSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> de::Visitor<'de> for PopTypeChangesSeed<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a map of causes to changes")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: de::MapAccess<'de>,
+    {
+        while let Some(cause) = map.next_key()? {
+            self.changes.push(PopTypeChange {
+                kind: self.kind,
+                cause,
+                change: map.next_value()?,
+            });
+        }
+        Ok(())
+    }
 }
 
 /// The population changes of the last tick, grouped by cause. The save keeps
@@ -213,7 +461,8 @@ pub struct PopulationChanges<'bump> {
     pub reproduction: PopulationChange<'bump>,
 }
 
-/// One cause of population change, with one entry for each pop it changed.
+/// One cause of population change, with one entry for each country that had
+/// people it changed.
 #[derive(Debug, Default, ArenaDeserialize)]
 pub struct PopulationChange<'bump> {
     #[arena(default)]
@@ -221,19 +470,21 @@ pub struct PopulationChange<'bump> {
 }
 
 impl PopulationChange<'_> {
-    /// The sum of the change over all pops, in the same unit as
+    /// The sum of the change over all countries, in the same unit as
     /// [`models::Population::size`].
     pub fn total(&self) -> f64 {
         self.data.iter().map(|entry| entry.change).sum()
     }
 }
 
-/// The change of one pop.
+/// The change of the people of one country in a location.
 #[derive(Debug, Clone, Copy, PartialEq, ArenaDeserialize)]
 pub struct PopulationChangeEntry {
-    /// The pop that changed.
+    /// The country that the people belong to. This is the owner of the building
+    /// that they work in, or else their own owner, or else the owner of the
+    /// location. The dummy country on land without an owner.
     #[arena(default)]
-    pub owner: models::PopId,
+    pub owner: CountryId,
     /// The change in size, in the same unit as [`models::Population::size`].
     #[arena(default)]
     pub change: f64,
@@ -394,7 +645,7 @@ impl<T> Index<LocationIdx> for LocationIndexedVec<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jomini::text::de::TextTapeDeserializer;
+    use jomini::{TextDeserializer, Utf8Encoding, text::de::TextTapeDeserializer};
 
     /// Location 134 in a 1346 save: Denmark held it from the start of the
     /// campaign, and Skane took it on 1338.6.3.
@@ -512,7 +763,7 @@ mod tests {
 
         let reproduction = &location.population.changes.reproduction;
         assert_eq!(reproduction.data.len(), 2);
-        assert_eq!(reproduction.data[0].owner, models::PopId::new(3));
+        assert_eq!(reproduction.data[0].owner, CountryId::new(3));
         assert_eq!(reproduction.data[0].change, 0.00507);
         assert!((reproduction.total() - 0.00607).abs() < 1e-9);
     }
@@ -566,6 +817,54 @@ mod tests {
 
         assert!(location.population.changes.reproduction.data.is_empty());
         assert_eq!(location.population.changes.reproduction.total(), 0.0);
+    }
+
+    /// A location of a 1.4 save, shortened to two pop types.
+    #[test]
+    fn pop_type_changes() {
+        #[derive(ArenaDeserialize)]
+        struct Wrapper<'bump> {
+            location: Location<'bump>,
+        }
+
+        let data = r#"location={
+            population={
+                pop_stats={
+                    laborers={
+                        last=0.00948
+                        unemployed=0.20223
+                        employed_in_rgo=6
+                        changes={ Reproduction=0.00168 PromotionIn=0.0078 }
+                    }
+                    tribesmen={ changes={ "MigrationOut"=-0.001 NewCause=0.5 } }
+                    soldiers={ changes={ } }
+                }
+            }
+        }"#;
+        let allocator = arena_serde::Arena::new();
+        let mut deserializer = TextDeserializer::from_slice(data.as_bytes(), Utf8Encoding::new());
+        let location = Wrapper::deserialize_in_arena(&mut deserializer, &allocator)
+            .expect("location deserializes")
+            .location;
+
+        let stats = location.population.pop_stats.expect("statistics");
+        assert_eq!(stats.laborers.employed_in_rgo, 6.0);
+        assert_eq!(stats.laborers.unemployed, 0.20223);
+        let changes: Vec<_> = stats
+            .changes
+            .iter()
+            .map(|x| (x.kind, x.cause, x.change))
+            .collect();
+        use PopulationChangeCause::*;
+        assert_eq!(
+            changes,
+            [
+                (PopulationType::Laborers, Reproduction, 0.00168),
+                (PopulationType::Laborers, PromotionIn, 0.0078),
+                (PopulationType::Tribesmen, MigrationOut, -0.001),
+                (PopulationType::Tribesmen, Other, 0.5),
+            ]
+        );
     }
 
     #[test]

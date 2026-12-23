@@ -53,7 +53,7 @@ pub fn deserialize(setup: &Setup, arena: &Arena) -> usize {
     };
     let mut deserializer = gamestate.deserializer(&resolver);
     let gamestate = Gamestate::deserialize_in_arena(&mut deserializer, arena).unwrap();
-    gamestate.building_manager.database.iter().count()
+    gamestate.building_manager.database.len()
 }
 
 /// Return an arena that a parse no longer grows. A reset keeps only the last

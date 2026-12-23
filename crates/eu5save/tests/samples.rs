@@ -2,7 +2,11 @@ use arena_serde::ArenaDeserialize;
 use eu5save::{
     BasicTokenResolver, Eu5BinaryDeserialization, Eu5File, Eu5Melt, Eu5TextMelt, MeltOptions,
     ReaderAt, SaveDataKind, SaveResolver,
-    models::{CountryId, Gamestate, GoodAmounts, ZipPrelude},
+    models::{
+        CountryId, CountryName, DiplomaticRelation, DiplomaticRelationKind, Gamestate, GoodAmounts,
+        IntegrationState, MaintenanceKind, PopulationChangeCause, WarLossCause, WarSide,
+        ZipPrelude,
+    },
 };
 use highway::HighwayHash;
 use jomini::binary::TokenResolver;
@@ -338,8 +342,8 @@ fn can_deserialize_gamestate(
 }
 
 fn assert_milan_1_4_buildings(save: &Gamestate<'_>) {
-    let buildings = &save.building_manager.database;
-    assert_eq!(buildings.iter().count(), 127916);
+    let buildings = save.building_manager.database;
+    assert_eq!(buildings.len(), 127916);
     assert_eq!(
         buildings
             .iter()
@@ -482,7 +486,7 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
     assert_production_records(save);
 
     let mut sources: HashMap<&str, BTreeMap<&str, f64>> = HashMap::new();
-    for (_, market) in save.market_manager.database.iter_with_id() {
+    for market in save.market_manager.database.values() {
         for good in market.goods {
             for (source, amount) in good.production_supplied {
                 let goods = sources.entry(source.to_str()).or_default();
@@ -543,7 +547,7 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
     let shares: Vec<f64> = save
         .market_manager
         .database
-        .iter_with_id()
+        .iter()
         .filter_map(|(id, market)| {
             let base: f64 = market
                 .goods
@@ -570,7 +574,306 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
     }
 }
 
+/// The open term of a country names its ruler, and the character is there.
+fn assert_rulers(save: &Gamestate<'_>) {
+    let landed: HashSet<_> = save.locations.iter().map(|e| e.location().owner).collect();
+    let (mut rulers, mut heirs, mut regencies) = (0, 0, 0);
+    for entry in save.countries.iter() {
+        if let Some(government) = entry.data().map(|x| &x.government)
+            && let Some(regency) = government.regency
+        {
+            regencies += 1;
+            assert!(government.regent.is_some());
+            assert!(government.regency_start_date.unwrap() <= save.metadata.date);
+            let away = regency.to_str() == "expedition_regency";
+            assert_eq!(government.ruler.is_some(), away);
+        }
+        let heir = entry.data().and_then(|x| x.government.heir);
+        if let Some(heir) = heir.filter(|_| landed.contains(&entry.id())) {
+            heirs += 1;
+            assert!(save.character_db.database.get(heir).is_some());
+        }
+        let Some(ruler) = entry.data().and_then(|x| x.government.ruler) else {
+            assert_eq!(save.ruler_term_manager.open_term(entry.id()), None);
+            continue;
+        };
+        rulers += 1;
+        let terms = save.ruler_term_manager.terms(entry.id());
+        assert_eq!(terms.iter().filter(|x| x.end_date.is_none()).count(), 1);
+        let term = save.ruler_term_manager.open_term(entry.id()).unwrap();
+        assert_eq!(term.ruler, Some(ruler));
+        assert!(term.start_date.is_some());
+        assert!(save.character_db.database.get(ruler).is_some());
+    }
+    assert!(rulers > 0);
+    assert!(heirs > 0);
+    assert!(regencies > 0);
+
+    let mut led = 0;
+    for union in save.international_organization_manager.unions() {
+        if let Some(leader) = union.leader() {
+            led += 1;
+            assert!(union.members.iter().any(|(member, _)| *member == leader));
+        }
+    }
+    assert!(led > 0);
+}
+
+/// Late in a campaign there is a hegemon of every kind, each a great power.
+fn assert_hegemons(save: &Gamestate<'_>) {
+    let great_powers = &save.great_power_manager;
+    let hegemons = great_powers.hegemons;
+    for hegemon in [
+        hegemons.economic,
+        hegemons.naval,
+        hegemons.military,
+        hegemons.diplomatic,
+        hegemons.cultural,
+    ] {
+        let hegemon = hegemon.expect("a hegemon");
+        let country = hegemon.country;
+        assert!(great_powers.members.iter().any(|x| x.country == country));
+        let dated = save.metadata.version.minor > 0;
+        assert_eq!(hegemon.start_date.is_some(), dated);
+    }
+}
+
+/// The game made some of the countries during play, but not most.
+fn assert_dynamic_countries(save: &Gamestate<'_>) {
+    let countries = save.countries.iter().filter_map(|entry| entry.data());
+    let (dynamic, others): (Vec<_>, Vec<_>) = countries.partition(|x| x.dynamic);
+    assert!(!dynamic.is_empty());
+    assert!(dynamic.len() < others.len());
+}
+
+/// Every kind of relation is there, and the subjects that are being annexed
+/// are subjects.
+fn assert_diplomacy(save: &Gamestate<'_>) {
+    let diplomacy = &save.diplomacy_manager;
+    let is = |kind| move |x: &DiplomaticRelation| x.kind == kind;
+    let alliance = is(DiplomaticRelationKind::Alliance);
+    let guarantee = is(DiplomaticRelationKind::Guarantee);
+    assert!(diplomacy.mutual_relations().any(alliance));
+    assert!(!diplomacy.mutual_relations().any(guarantee));
+    assert!(diplomacy.one_way_relations().any(guarantee));
+    assert!(!diplomacy.one_way_relations().any(alliance));
+    assert!(diplomacy.entries().any(|x| !x.rivals.is_empty()));
+
+    assert!(diplomacy.royal_marriages().len() > 0);
+    for marriage in diplomacy.royal_marriages() {
+        assert_ne!(marriage.first, marriage.second);
+    }
+
+    let subjects: HashSet<_> = diplomacy
+        .dependencies()
+        .map(|x| (x.first, x.second))
+        .collect();
+    assert!(diplomacy.annexations().len() > 0);
+    for annexation in diplomacy.annexations() {
+        assert!(subjects.contains(&(annexation.overlord, annexation.subject)));
+    }
+}
+
+/// The country of a trade is in one of two places, never in both. What the
+/// trades bring to a market is what the market got by trade, good by good, but
+/// for the few trades that changed since.
+fn assert_trades(save: &Gamestate<'_>) {
+    let paths = &save.trade_path_manager.database;
+    let mut moved: HashMap<_, f64> = HashMap::new();
+    for trade in save.trade_manager.database.values() {
+        let path = paths.get(trade.path.expect("a path")).unwrap();
+        let trader = trade.owner.xor(path.country).expect("one country");
+        assert_eq!(paths.trader(trade), Some(trader));
+        assert!(save.countries.get(trader).is_some());
+        assert!(save.market_manager.get(path.from).is_some());
+        *moved.entry((path.to, trade.which)).or_default() += trade.effect;
+    }
+    let (mut same, mut all) = (0, 0);
+    for (id, market) in save.market_manager.database.iter() {
+        for good in market.goods {
+            let supplied = good.supplied.iter().find(|x| x.0.to_str() == "Trade");
+            if let Some((_, amount)) = supplied {
+                let moved = moved.get(&(id, good.good)).copied().unwrap_or_default();
+                all += 1;
+                same += usize::from((moved - amount).abs() < 1e-3);
+            }
+        }
+    }
+    assert!(all > 1000);
+    assert!(same * 100 >= all * 98, "{same} of {all}");
+}
+
+/// Since 1.2, the losses of a side are those of its participants, and the
+/// ships among them are those that the battles of the war sank. The name of a
+/// civil war tells the country that it is in.
+fn assert_wars(save: &Gamestate<'_>) {
+    let mut ships = 0.0;
+    let mut civil_wars = 0;
+    for (id, war) in save.war_manager.database.iter() {
+        let name = war.name.as_ref().expect("a name");
+        if name.template.to_str() == "CIVIL_WAR_NAME" {
+            civil_wars += 1;
+            let Some(CountryName::Object(rebels)) = &name.first else {
+                panic!("{id:?} has no rebels")
+            };
+            assert!(rebels.bases.base.is_some(), "{id:?}");
+            assert!(rebels.override_adj.is_some(), "{id:?}");
+        }
+        for (side, losses) in [
+            (WarSide::Attacker, war.attacker_losses),
+            (WarSide::Defender, war.defender_losses),
+        ] {
+            let mut expected = HashMap::new();
+            for loss in war
+                .participants
+                .iter()
+                .filter(|x| x.side() == Some(side))
+                .flat_map(|x| x.history)
+                .filter_map(|x| x.joined.as_ref()?.losses)
+                .flatten()
+            {
+                *expected.entry((loss.unit, loss.cause)).or_insert(0) += loss.amount;
+            }
+            let losses = losses.expect("losses of the side");
+            let actual: HashMap<_, _> = losses
+                .iter()
+                .map(|x| ((x.unit, x.cause), x.amount))
+                .collect();
+            assert_eq!(actual, expected, "{id:?} {side:?}");
+
+            let sunk: i32 = losses
+                .iter()
+                .filter(|x| x.unit.is_ship() && x.cause == WarLossCause::Battle)
+                .map(|x| x.amount)
+                .sum();
+            let in_battles: f64 = war
+                .battles
+                .iter()
+                .map(|battle| {
+                    let units = if battle.attacker_side() == Some(side) {
+                        &battle.attacker
+                    } else {
+                        &battle.defender
+                    };
+                    units.losses.ships().unwrap()
+                })
+                .sum();
+            assert_eq!(f64::from(sunk), in_battles, "{id:?} {side:?}");
+            ships += in_battles;
+        }
+    }
+    assert!(ships > 0.0);
+    assert!(civil_wars > 0);
+}
+
+/// Since 1.2, the parts of a figure add up to it.
+fn assert_ledgers(save: &Gamestate<'_>) {
+    let assert_sum = |parts: f64, total: f64, what: &str| {
+        assert!((parts - total).abs() < 1e-9, "{what}: {parts} != {total}");
+    };
+
+    let mut paid: HashMap<CountryId, f64> = HashMap::new();
+    for estate in save.estate_manager.database {
+        *paid.entry(estate.country).or_default() += estate.paid_taxes.unwrap_or_default();
+    }
+    let mut owners = HashSet::new();
+    let (mut cores, mut integrating) = (0, 0);
+    for entry in save.locations.iter() {
+        let location = entry.location();
+        if location.owner.is_dummy() {
+            continue;
+        }
+        owners.insert(location.owner);
+        let sum = |parts: &[(_, f64)]| parts.iter().map(|(_, x)| x).sum::<f64>();
+        assert_sum(sum(location.estate_tax), location.tax, "tax base");
+        let wealth = location.estate_possible_tax.unwrap_or_default();
+        assert_sum(sum(wealth), location.possible_tax, "wealth");
+
+        assert!(location.previous_owner.is_some());
+        assert!(location.last_owner_change.unwrap() <= save.metadata.date);
+        integrating += location
+            .integration
+            .iter()
+            .filter(|x| x.state == IntegrationState::Conquered && x.progress.is_some())
+            .count();
+        let mut by_owner = location
+            .integration
+            .iter()
+            .filter(|x| x.country == location.owner);
+        let state = by_owner.next().expect("a state for the owner").state;
+        assert_eq!(by_owner.next(), None);
+        if state == IntegrationState::Core {
+            cores += 1;
+            assert!(location.cores.contains(&location.owner));
+        }
+
+        if let Some(stats) = &location.population.pop_stats {
+            let births = stats
+                .changes
+                .iter()
+                .filter(|x| x.cause == PopulationChangeCause::Reproduction)
+                .map(|x| x.change)
+                .sum();
+            let expected = location.population.changes.reproduction.total();
+            assert_sum(births, expected, "births");
+        }
+    }
+    assert!(cores > 0);
+    assert!(integrating > 0);
+    for id in owners {
+        let country = save.countries.get_entry(id).unwrap();
+        let income = country.data().unwrap().last_months_tax_income;
+        assert_sum(paid[&id], income, "tax income");
+    }
+}
+
+fn assert_ironman_1_2(save: &Gamestate<'_>) {
+    assert_dynamic_countries(save);
+    assert_diplomacy(save);
+    assert_rulers(save);
+    assert_trades(save);
+    assert_wars(save);
+    assert_ledgers(save);
+}
+
+/// Since 1.4, countries record their expenses by kind. Buildings add up to
+/// their kind, but for the prices, which are those of another day.
+fn assert_milan_1_4_expenses(save: &Gamestate<'_>) {
+    let mut upkeep: HashMap<CountryId, f64> = HashMap::new();
+    for building in save.building_manager.database.iter() {
+        assert!(building.upkeep.is_none() || building.last_months_profit.is_none());
+        *upkeep.entry(building.owner).or_default() += building.upkeep.unwrap_or_default();
+    }
+    let recorded: Vec<_> = save
+        .countries
+        .iter()
+        .filter_map(|entry| {
+            let kinds = entry.data()?.last_month_maintenance?;
+            assert!(kinds.iter().all(|(x, _)| *x != MaintenanceKind::Other));
+            let (_, cost) = kinds.iter().find(|x| x.0 == MaintenanceKind::Buildings)?;
+            (*cost > 100.0).then_some((entry.id(), *cost))
+        })
+        .collect();
+    assert!(recorded.len() > 10);
+    let close = recorded
+        .iter()
+        .filter(|(id, cost)| {
+            let upkeep = upkeep.get(id).copied().unwrap_or_default();
+            (upkeep / cost - 1.0).abs() < 0.05
+        })
+        .count();
+    assert!(close * 10 >= recorded.len() * 9, "{close} are close");
+}
+
 fn assert_milan_1_4(save: &Gamestate<'_>) {
+    assert_hegemons(save);
+    assert_dynamic_countries(save);
+    assert_diplomacy(save);
+    assert_rulers(save);
+    assert_trades(save);
+    assert_wars(save);
+    assert_ledgers(save);
+    assert_milan_1_4_expenses(save);
     assert_milan_1_4_buildings(save);
     assert_ledger_tax_and_trade_income(save);
     assert_milan_1_4_production(save);
@@ -593,6 +896,15 @@ fn assert_estimated_tax_and_trade_income(save: &Gamestate<'_>) {
     }
 }
 
+fn assert_clandeboye_1_0(save: &Gamestate<'_>) {
+    assert_hegemons(save);
+    assert_dynamic_countries(save);
+    assert_diplomacy(save);
+    assert_estimated_tax_and_trade_income(save);
+    assert_rulers(save);
+    assert_trades(save);
+}
+
 #[rstest]
 #[case("ironman-1.0.eu5", None)]
 #[case(
@@ -601,10 +913,13 @@ fn assert_estimated_tax_and_trade_income(save: &Gamestate<'_>) {
 )]
 #[case(
     "Clandeboye.eu5",
-    Some(assert_estimated_tax_and_trade_income as GamestateAssertions)
+    Some(assert_clandeboye_1_0 as GamestateAssertions)
 )]
 #[case("mp_cas_1374_03_06.eu5", None)]
-#[case("SP_ironman_95ff2d32-01d9-446a-98bb-9eec434606a5.eu5", None)]
+#[case(
+    "SP_ironman_95ff2d32-01d9-446a-98bb-9eec434606a5.eu5",
+    Some(assert_ironman_1_2 as GamestateAssertions)
+)]
 #[case("SP_ironman_aa80180a-6b96-4666-a3f2-5d4587b0751e.eu5", None)]
 #[case(
     "SP_MLO_1617_04_01_166d38a1-bffb-4182-9e37-9540b0c2ac4f.eu5",

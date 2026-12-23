@@ -19,9 +19,15 @@ pub struct UnitDatabase<'bump> {
 }
 
 impl<'bump> UnitDatabase<'bump> {
+    /// Returns an iterator over all units in the database and their IDs
+    pub fn iter(&self) -> impl Iterator<Item = (UnitId, &Unit)> {
+        let entries = self.ids.iter().zip(self.values);
+        entries.filter_map(|(id, value)| Some((*id, value.as_ref()?)))
+    }
+
     /// Returns an iterator over all units in the database
-    pub fn iter(&self) -> impl Iterator<Item = &Unit> {
-        self.values.iter().filter_map(|x| x.as_ref())
+    pub fn values(&self) -> impl Iterator<Item = &Unit> {
+        self.values.iter().flatten()
     }
 }
 

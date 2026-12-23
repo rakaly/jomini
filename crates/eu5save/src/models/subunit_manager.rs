@@ -19,9 +19,15 @@ pub struct SubUnitDatabase<'bump> {
 }
 
 impl<'bump> SubUnitDatabase<'bump> {
+    /// Returns an iterator over all units in the database and their IDs
+    pub fn iter(&self) -> impl Iterator<Item = (SubUnitId, &SubUnit<'bump>)> {
+        let entries = self.ids.iter().zip(self.values);
+        entries.filter_map(|(id, value)| Some((*id, value.as_ref()?)))
+    }
+
     /// Returns an iterator over all units in the database
-    pub fn iter(&self) -> impl Iterator<Item = &SubUnit<'bump>> {
-        self.values.iter().filter_map(|x| x.as_ref())
+    pub fn values(&self) -> impl Iterator<Item = &SubUnit<'bump>> {
+        self.values.iter().flatten()
     }
 }
 
@@ -56,7 +62,10 @@ pub struct SubUnit<'bump> {
     pub morale: f64,
     #[arena(default)]
     pub experience: f64,
-    #[arena(default)]
+    /// Thousands of men for a regiment, and the share of a whole ship for a
+    /// ship. The game omits a strength of 1, so a missing one is 1. It does
+    /// write 0. The key was `unused_strength` until 1.3.
+    #[arena(default = "full_strength", alias = "unused_strength")]
     pub strength: f64,
     #[arena(default)]
     pub max_strength: f64,
@@ -64,10 +73,13 @@ pub struct SubUnit<'bump> {
     #[arena(default)]
     pub levies: &'bump [PopId],
     /// The unit type, such as `a_footmen` or `n_cog`.
-    #[arena(default, alias = "type")]
+    #[arena(alias = "type")]
     pub unit_type: Option<BStr<'bump>>,
-    #[arena(default)]
     pub mercenary: Option<MercenaryId>,
+}
+
+fn full_strength() -> f64 {
+    1.0
 }
 
 #[derive(
@@ -149,7 +161,7 @@ mod tests {
             &allocator,
         )
         .unwrap();
-        let unit = manager.database.iter().next().unwrap();
+        let unit = manager.database.values().next().unwrap();
         assert_eq!(unit.morale, 0.0);
         assert_eq!(unit.strength, 0.098);
         assert_eq!(unit.home.value(), 10254);
@@ -164,7 +176,7 @@ mod tests {
             &allocator,
         )
         .unwrap();
-        let values: Vec<_> = manager.database.iter().map(|unit| unit.morale).collect();
+        let values: Vec<_> = manager.database.values().map(|unit| unit.morale).collect();
         assert_eq!(values, [3.55509, 0.0]);
     }
 
@@ -177,11 +189,13 @@ mod tests {
                 2={ owner=7 controller=7 home=1 unit=2 type=n_fishing_boat levies={ 10 11 } }
                 3={ owner=2 controller=7 home=1 unit=2 type=a_pikemen mercenary=50331682 }
                 4={ home=1 unit=2 }
+                5={ home=1 unit=2 strength=0 }
+                6={ home=1 unit=2 unused_strength=0.8 }
             }",
             &allocator,
         )
         .unwrap();
-        let units: Vec<_> = manager.database.iter().collect();
+        let units: Vec<_> = manager.database.values().collect();
         assert_eq!(units[0].unit_type.unwrap().to_str(), "a_footmen");
         assert!(units[0].levies.is_empty());
         assert_eq!(units[0].mercenary, None);
@@ -191,6 +205,8 @@ mod tests {
         assert_eq!(units[2].owner, CountryId::new(2));
         assert_eq!(units[2].controller, CountryId::new(7));
         assert_eq!(units[3].unit_type, None);
+        let strengths: Vec<_> = units[3..].iter().map(|unit| unit.strength).collect();
+        assert_eq!(strengths, [1.0, 0.0, 0.8]);
     }
 
     #[test]

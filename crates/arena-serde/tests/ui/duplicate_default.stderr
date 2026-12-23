@@ -1,0 +1,5 @@
+error: duplicate default
+ --> tests/ui/duplicate_default.rs:5:40
+  |
+5 |     #[arena(default = "full_strength", default)]
+  |                                        ^^^^^^^
