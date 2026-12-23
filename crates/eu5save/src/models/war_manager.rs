@@ -362,7 +362,10 @@ impl BattleUnits<'_> {
     /// man, so this is rounded.
     pub fn men(&self) -> Option<i32> {
         let thousands: f64 = self.split()?.0.iter().sum();
-        Some((thousands * 1000.0).round() as i32)
+        // The save has five decimals. Without this step, 0.5005 thousand is a
+        // little less than 500.5 men.
+        let hundredths = (thousands * 100_000.0).round();
+        Some((hundredths / 100.0).round() as i32)
     }
 
     /// The number of ships. 1.0 counts the losses in parts of a ship too.
@@ -636,7 +639,7 @@ mod tests {
                 location=1
                 date=1454.4.1
                 attacker={
-                    losses={ 0.10001 0.00049 0 0 0 0.5 0 0 0 0 }
+                    losses={ 0.5005 0 0 0 0 0 0 0 0 0 }
                     total={ 1.436 0.216 0 0 0 1 0 0 0 0 }
                 }
             }"#,
@@ -655,7 +658,7 @@ mod tests {
         assert_eq!(land.is_naval(), Some(false));
         assert_eq!(land.winner(), None);
         assert_eq!(land.attacker.total.men(), Some(2652));
-        assert_eq!(land.attacker.losses.men(), Some(601));
+        assert_eq!(land.attacker.losses.men(), Some(501));
         assert_eq!(land.attacker.losses.ships(), Some(0.0));
     }
 
