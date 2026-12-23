@@ -3,9 +3,9 @@ use eu5save::{
     BasicTokenResolver, Eu5BinaryDeserialization, Eu5File, Eu5Melt, Eu5TextMelt, MeltOptions,
     ReaderAt, SaveDataKind, SaveResolver,
     models::{
-        CountryId, CountryName, DiplomaticRelationKind, Gamestate, GoodAmounts, IntegrationState,
-        LocationIntegration, MaintenanceKind, PopulationChangeCause, WarLossCause, WarSide,
-        ZipPrelude,
+        CountryId, CountryName, DiplomaticRelation, DiplomaticRelationKind, Gamestate, GoodAmounts,
+        IntegrationState, LocationIntegration, MaintenanceKind, PopulationChangeCause,
+        WarLossCause, WarSide, ZipPrelude,
     },
 };
 use highway::HighwayHash;
@@ -650,18 +650,18 @@ fn assert_dynamic_countries(save: &Gamestate<'_>) {
 /// are subjects.
 fn assert_diplomacy(save: &Gamestate<'_>) {
     let diplomacy = &save.diplomacy_manager;
-    for kind in [
-        DiplomaticRelationKind::Alliance,
-        DiplomaticRelationKind::Guarantee,
-    ] {
-        assert!(diplomacy.relations().any(|x| x.kind == kind), "{kind:?}");
-    }
+    let is = |kind| move |x: &DiplomaticRelation| x.kind == kind;
+    let alliance = is(DiplomaticRelationKind::Alliance);
+    let guarantee = is(DiplomaticRelationKind::Guarantee);
+    assert!(diplomacy.mutual_relations().any(alliance));
+    assert!(!diplomacy.mutual_relations().any(guarantee));
+    assert!(diplomacy.one_way_relations().any(guarantee));
+    assert!(!diplomacy.one_way_relations().any(alliance));
     assert!(diplomacy.entries().any(|x| !x.rivals.is_empty()));
 
     assert!(diplomacy.royal_marriages().len() > 0);
     for marriage in diplomacy.royal_marriages() {
         assert_ne!(marriage.first, marriage.second);
-        assert!(!marriage.first.is_dummy() && !marriage.second.is_dummy());
     }
 
     let subjects: HashSet<_> = diplomacy

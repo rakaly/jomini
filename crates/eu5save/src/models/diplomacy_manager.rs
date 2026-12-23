@@ -4,11 +4,14 @@ use serde::de;
 use serde::{Deserialize, Deserializer};
 use std::{fmt, marker::PhantomData};
 
+/// The relations of countries. A relation without two countries is left out,
+/// but no save seen has one.
 #[derive(Debug, PartialEq)]
 pub struct DiplomacyManager<'bump> {
     dependencies: &'bump [DiplomacyDependency],
     entries: &'bump [CountryDiplomacy<'bump>],
-    relations: &'bump [DiplomaticRelation],
+    mutual_relations: &'bump [DiplomaticRelation],
+    one_way_relations: &'bump [DiplomaticRelation],
     royal_marriages: &'bump [RoyalMarriage],
     annexations: &'bump [Annexation],
 }
@@ -22,10 +25,16 @@ impl<'bump> DiplomacyManager<'bump> {
         self.entries.iter()
     }
 
-    /// The scripted relations of two countries, such as an alliance. Each one
-    /// is listed once.
-    pub fn relations(&self) -> impl ExactSizeIterator<Item = &DiplomaticRelation> + '_ {
-        self.relations.iter()
+    /// The scripted relations without a direction, such as an alliance. Each
+    /// one is listed once.
+    pub fn mutual_relations(&self) -> impl ExactSizeIterator<Item = &DiplomaticRelation> + '_ {
+        self.mutual_relations.iter()
+    }
+
+    /// The scripted relations from one country to another, such as a
+    /// guarantee.
+    pub fn one_way_relations(&self) -> impl ExactSizeIterator<Item = &DiplomaticRelation> + '_ {
+        self.one_way_relations.iter()
     }
 
     /// The royal marriages. Many of them involve a country without land.
@@ -50,7 +59,8 @@ where
     enum DiplomacyManagerField {
         Int(u32),
         Dependency,
-        Relation,
+        MutualRelation,
+        OneWayRelation,
         RoyalMarriage,
         Annex,
         Other,
@@ -85,7 +95,8 @@ where
         {
             Ok(match v {
                 "dependency" => DiplomacyManagerField::Dependency,
-                "scripted_mutual" | "scripted_oneway" => DiplomacyManagerField::Relation,
+                "scripted_mutual" => DiplomacyManagerField::MutualRelation,
+                "scripted_oneway" => DiplomacyManagerField::OneWayRelation,
                 "royal_marriage" => DiplomacyManagerField::RoyalMarriage,
                 "annex" => DiplomacyManagerField::Annex,
                 _ => v
@@ -119,7 +130,8 @@ where
         {
             let mut dependencies = bumpalo::collections::Vec::new_in(self.0);
             let mut country_diplomacy = bumpalo::collections::Vec::new_in(self.0);
-            let mut relations = bumpalo::collections::Vec::new_in(self.0);
+            let mut mutual_relations = bumpalo::collections::Vec::new_in(self.0);
+            let mut one_way_relations = bumpalo::collections::Vec::new_in(self.0);
             let mut royal_marriages = bumpalo::collections::Vec::new_in(self.0);
             let mut annexations = bumpalo::collections::Vec::new_in(self.0);
 
@@ -149,17 +161,11 @@ where
                             )?;
                         dependencies.push(dependency);
                     }
-                    DiplomacyManagerField::Relation => {
-                        let raw = map.next_value::<DiplomaticRelationRaw>()?;
-                        relations.push(DiplomaticRelation {
-                            first: raw.first,
-                            second: raw.second,
-                            start_date: raw.start_date,
-                            kind: raw
-                                .kind
-                                .or(raw.named_targets)
-                                .unwrap_or(DiplomaticRelationKind::Other),
-                        });
+                    DiplomacyManagerField::MutualRelation => {
+                        mutual_relations.push(map.next_value()?);
+                    }
+                    DiplomacyManagerField::OneWayRelation => {
+                        one_way_relations.push(map.next_value()?);
                     }
                     DiplomacyManagerField::RoyalMarriage => {
                         royal_marriages.push(map.next_value()?);
@@ -171,10 +177,20 @@ where
                 }
             }
 
+            let known = |first: CountryId, second: CountryId| {
+                first.real_id().is_some() && second.real_id().is_some()
+            };
+            dependencies.retain(|x: &DiplomacyDependency| known(x.first, x.second));
+            mutual_relations.retain(|x: &DiplomaticRelation| known(x.first, x.second));
+            one_way_relations.retain(|x: &DiplomaticRelation| known(x.first, x.second));
+            royal_marriages.retain(|x: &RoyalMarriage| known(x.first, x.second));
+            annexations.retain(|x: &Annexation| known(x.overlord, x.subject));
+
             Ok(DiplomacyManager {
                 dependencies: dependencies.into_bump_slice(),
                 entries: country_diplomacy.into_bump_slice(),
-                relations: relations.into_bump_slice(),
+                mutual_relations: mutual_relations.into_bump_slice(),
+                one_way_relations: one_way_relations.into_bump_slice(),
                 royal_marriages: royal_marriages.into_bump_slice(),
                 annexations: annexations.into_bump_slice(),
             })
@@ -229,7 +245,8 @@ struct RivalList {
 }
 
 /// A scripted relation of two countries.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(from = "DiplomaticRelationRaw")]
 pub struct DiplomaticRelation {
     pub first: CountryId,
     pub second: CountryId,
@@ -237,12 +254,26 @@ pub struct DiplomaticRelation {
     pub kind: DiplomaticRelationKind,
 }
 
+impl From<DiplomaticRelationRaw> for DiplomaticRelation {
+    fn from(raw: DiplomaticRelationRaw) -> Self {
+        DiplomaticRelation {
+            first: raw.first,
+            second: raw.second,
+            start_date: raw.start_date,
+            kind: raw
+                .kind
+                .or(raw.named_targets)
+                .unwrap_or(DiplomaticRelationKind::Other),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiplomaticRelationKind {
-    /// It has no direction.
+    /// A mutual relation.
     Alliance,
-    /// It is likely that `first` guarantees `second`, but no other record in
+    /// A one-way relation. It is likely that `first` guarantees `second`, but no other record in
     /// the save proves the direction.
     Guarantee,
     #[serde(other)]
@@ -346,15 +377,28 @@ struct DiplomacyDependencyRaw {
     named_targets: Option<DiplomacySubjectType>,
 }
 
+/// A kind of relation that `named_targets` names under a flag of its own.
+trait NamedKind {
+    const FLAG: NamedTargetFlag;
+}
+
+impl NamedKind for DiplomaticRelationKind {
+    const FLAG: NamedTargetFlag = NamedTargetFlag::ScriptedRelationType;
+}
+
+impl NamedKind for DiplomacySubjectType {
+    const FLAG: NamedTargetFlag = NamedTargetFlag::SubjectType;
+}
+
 /// Reads the target that names the kind of the relation.
 fn deserialize_named_targets<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
-    T: Deserialize<'de>,
+    T: Deserialize<'de> + NamedKind,
 {
     struct NamedTargetsVisitor<T>(PhantomData<T>);
 
-    impl<'de, T: Deserialize<'de>> de::Visitor<'de> for NamedTargetsVisitor<T> {
+    impl<'de, T: Deserialize<'de> + NamedKind> de::Visitor<'de> for NamedTargetsVisitor<T> {
         type Value = Option<T>;
 
         fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -368,7 +412,7 @@ where
             let mut kind = None;
 
             while let Some(target) = seq.next_element::<NamedTarget<T>>()? {
-                if kind.is_none() && target.flag == Some(NamedTargetFlag::Kind) {
+                if kind.is_none() && target.flag == Some(T::FLAG) {
                     kind = target.target.and_then(|target| target.object);
                 }
             }
@@ -387,9 +431,10 @@ struct NamedTarget<T> {
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
 enum NamedTargetFlag {
-    #[serde(rename = "subject_type", alias = "scripted_relation_type")]
-    Kind,
+    SubjectType,
+    ScriptedRelationType,
     #[serde(other)]
     Other,
 }
@@ -626,6 +671,9 @@ scripted_oneway={
     first=7
     second=8
     named_targets={ {
+            flag=subject_type
+            target={ type=subject_type object=vassal }
+        } {
             flag=scripted_relation_type
             target={ type=relation_type object=guarantee }
         } }
@@ -649,14 +697,47 @@ scripted_oneway={
         };
         assert_eq!(rivals[0], [rival(4, None), rival(1947, None)]);
         assert_eq!(rivals[1], [rival(1773, Eu5Date::from_ymd_opt(1337, 4, 2))]);
-        let kinds: Vec<_> = manager.relations().map(|x| x.kind).collect();
+        let mutual: Vec<_> = manager.mutual_relations().collect();
         assert_eq!(
-            kinds,
+            mutual,
+            [&DiplomaticRelation {
+                first: CountryId::new(1710),
+                second: CountryId::new(1733),
+                start_date: Eu5Date::from_ymd_opt(1537, 9, 29),
+                kind: DiplomaticRelationKind::Alliance,
+            }]
+        );
+        let one_way: Vec<_> = manager
+            .one_way_relations()
+            .map(|x| (x.second.value(), x.kind))
+            .collect();
+        assert_eq!(
+            one_way,
             [
-                DiplomaticRelationKind::Alliance,
-                DiplomaticRelationKind::Guarantee,
-                DiplomaticRelationKind::Other,
+                (8, DiplomaticRelationKind::Guarantee),
+                (9, DiplomaticRelationKind::Other),
             ]
         );
+    }
+
+    #[test]
+    fn relation_without_two_countries_is_left_out() {
+        let allocator = arena_serde::Arena::new();
+        let manager = deserialize_manager(
+            r#"
+scripted_mutual={ first=1 type=alliance }
+scripted_oneway={ second=1 type=guarantee }
+royal_marriage={ first=1 }
+royal_marriage={ first=1 second=2 }
+annex={ second=1 progress=3 }
+dependency={ first=1 subject_type=vassal }
+"#,
+            &allocator,
+        );
+        assert_eq!(manager.mutual_relations().len(), 0);
+        assert_eq!(manager.one_way_relations().len(), 0);
+        assert_eq!(manager.royal_marriages().len(), 1);
+        assert_eq!(manager.annexations().len(), 0);
+        assert_eq!(manager.dependencies().len(), 0);
     }
 }
