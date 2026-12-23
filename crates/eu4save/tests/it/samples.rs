@@ -155,6 +155,21 @@ fn test_eu4_compressed_text() -> Result<(), Box<dyn Error>> {
         leagues,
         [vec!["HSA", "RIG", "OLD", "MAG", "LUN", "BRE", "HAM"]]
     );
+
+    let eng = "ENG".parse::<CountryTag>().unwrap();
+    let (_, england) = (save.game.countries.iter())
+        .find(|(tag, _)| *tag == eng)
+        .unwrap();
+    let richard = (england.history.events.iter())
+        .find_map(|(_, event)| match event {
+            CountryEvent::Leader(x) if x.name == "Richard Plantagenet" => Some(x),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        (richard.fire, richard.shock, richard.maneuver, richard.siege),
+        (2, 4, 3, 0)
+    );
     Ok(())
 }
 
