@@ -50,16 +50,13 @@ impl<'a> Token<'a> {
     }
 }
 
-#[derive(Debug)]
-enum Utf8Bom {
-    Unknown,
-    NotPresent,
-    Present,
-}
+const BOM: &[u8] = b"\xef\xbb\xbf";
 
 #[derive(Debug)]
 enum ParseState {
     None,
+    /// The data so far is the start of a BOM.
+    Bom,
     Quote,
     Unquoted,
 }
@@ -119,7 +116,8 @@ fn is_space(b: u8) -> bool {
 #[derive(Debug)]
 pub struct TokenReader<'a> {
     source: ParserSource<'a>,
-    utf8: Utf8Bom,
+    /// Whether the start of the data was checked for a BOM
+    bom_checked: bool,
 
     // The bytes of the last scalar. They are valid until the source refills, so
     // they are only read for the token that was just scanned.
@@ -157,7 +155,7 @@ impl<'a> TokenReader<'a> {
     pub fn from_source(source: ParserSource<'a>) -> Self {
         TokenReader {
             source,
-            utf8: Utf8Bom::Unknown,
+            bom_checked: false,
             scalar_start: std::ptr::dangling(),
             scalar_len: 0,
         }
@@ -272,6 +270,10 @@ impl<'a> TokenReader<'a> {
                             Err(self.eof_error())
                         }
                     }
+                    ParseState::Bom => {
+                        self.bom_checked = true;
+                        self.next_kind_fallback()
+                    }
                     ParseState::Quote => Err(self.eof_error()),
                     ParseState::Unquoted => {
                         let (start, end) = self.window_ptrs();
@@ -281,7 +283,7 @@ impl<'a> TokenReader<'a> {
                     }
                 },
                 Ok(_) => match state {
-                    ParseState::None => self.next_kind_fallback(),
+                    ParseState::None | ParseState::Bom => self.next_kind_fallback(),
                     ParseState::Quote => {
                         let (window_start, end) = self.window_ptrs();
                         let mut ptr = window_start.add(offset);
@@ -500,21 +502,21 @@ impl<'a> TokenReader<'a> {
                             return Ok(Some(TokenKind::Operator(Operator::GreaterThanEqual)));
                         }
                     }
-                    b'\xef' if matches!(self.utf8, Utf8Bom::Unknown) => {
-                        match self.source.window().get(..3) {
-                            Some([0xef, 0xbb, 0xbf]) => {
-                                self.utf8 = Utf8Bom::Present;
-                                ptr = ptr.add(3);
-                            }
-                            Some(_) => self.utf8 = Utf8Bom::NotPresent,
-                            None => {
-                                return self.next_kind_refill(
-                                    ParseState::None,
-                                    self.source.window_len(),
-                                    0,
-                                );
-                            }
+                    // The bytes of a BOM are letters in Windows-1252, so they
+                    // are only a BOM at the very start.
+                    b'\xef'
+                        if !self.bom_checked
+                            && ptr == window_start
+                            && self.source.position() == 0 =>
+                    {
+                        let window = self.source.window();
+                        if window.starts_with(BOM) {
+                            ptr = ptr.add(BOM.len());
+                        } else if BOM.starts_with(window) {
+                            let len = window.len();
+                            return self.next_kind_refill(ParseState::Bom, len, 0);
                         }
+                        self.bom_checked = true;
                     }
                     _ => {
                         let start_ptr = ptr;
@@ -1283,6 +1285,53 @@ mod test {
         assert_eq!(reader.read().unwrap(), Token::Unquoted(Scalar::new(b"h")));
         reader.skip_unquoted_value().unwrap();
         assert_eq!(reader.read().unwrap(), Token::Unquoted(Scalar::new(b"c")));
+    }
+
+    fn collect(mut reader: TokenReader) -> Result<Vec<String>, ReaderErrorKind> {
+        let mut tokens = Vec::new();
+        while let Some(token) = reader.next().map_err(|e| e.into_kind())? {
+            tokens.push(match token {
+                Token::Unquoted(s) => format!("{:x?}", s.as_bytes()),
+                token => format!("{token:?}"),
+            });
+        }
+        Ok(tokens)
+    }
+
+    /// The first byte of a BOM is a letter in Windows-1252, so only a whole BOM
+    /// at the start of the data isn't text.
+    #[rstest]
+    #[case::end(b"a=\xef", b"a = \xef")]
+    #[case::near_end(b"a=\xefb", b"a = \xefb")]
+    #[case::close(b"a={\xef}", b"a = { \xef }")]
+    #[case::middle(b"a=\xef\xbb\xbfb", b"a = \xef\xbb\xbfb")]
+    #[case::after_space(b" \xef\xbb\xbf = 1", b"\xef\xbb\xbf = 1")]
+    #[case::only_first(b"\xef", b"\xef")]
+    #[case::only_two(b"\xef\xbb", b"\xef\xbb")]
+    #[case::first_word(b"\xef\xbba = 1", b"\xef\xbba = 1")]
+    #[case::only_bom(b"\xef\xbb\xbf", b"")]
+    #[case::bom(b"\xef\xbb\xbfa=1", b"a = 1")]
+    #[case::two_boms(b"\xef\xbb\xbf\xef\xbb\xbf", b"\xef\xbb\xbf")]
+    fn test_bom_bytes(#[case] data: &[u8], #[case] expected: &[u8]) {
+        let expected: Vec<String> = expected
+            .split(|x| *x == b' ')
+            .filter(|x| !x.is_empty())
+            .map(|x| match x {
+                b"=" => format!("{:?}", Token::Operator(Operator::Equal)),
+                b"{" => format!("{:?}", Token::Open),
+                b"}" => format!("{:?}", Token::Close),
+                x => format!("{x:x?}"),
+            })
+            .collect();
+        let mut padded = data.to_vec();
+        padded.extend([b' '; 16]);
+        for data in [data, &padded] {
+            assert_eq!(collect(TokenReader::from_slice(data)), Ok(expected.clone()));
+            for max in 1..=data.len() {
+                let reader = TokenReader::new(ShortReads { data, max });
+                assert_eq!(collect(reader), Ok(expected.clone()), "read size {max}");
+            }
+        }
     }
 
     #[rstest]
