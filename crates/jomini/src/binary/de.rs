@@ -1,5 +1,4 @@
 use super::{
-    LexError,
     format::{BinaryFormat, FlavorFormat},
     lexer::{LexemeId, Lexer},
 };
@@ -163,12 +162,10 @@ impl<'de, 'res: 'de, RES: TokenResolver, F: BinaryFlavor> MapAccess<'de>
                         })
                         .map(Some);
                 }
-                Err(e) => {
-                    return match e.kind() {
-                        LexError::Eof if self.root => Ok(None),
-                        _ => Err(e.into()),
-                    };
-                }
+                // Only the end of the data ends the root. A lone last byte
+                // doesn't.
+                Err(_) if self.root && self.de.parser.remainder().is_empty() => return Ok(None),
+                Err(e) => return Err(e.into()),
             }
         }
     }
@@ -3735,5 +3732,24 @@ mod tests {
         let expected =
             format!("invalid syntax encountered: unexpected close at the root (offset: {offset})");
         assert_eq!(misread(text).unwrap_err(), expected);
+    }
+
+    /// A save that is cut within an id is not a whole save.
+    #[test]
+    fn test_lone_last_byte() {
+        let data = [
+            0x00, 0x20, 0x01, 0x00, 0x0c, 0x00, 0x05, 0x00, 0x00, 0x00, 0x99,
+        ];
+        let resolver = HashMap::from([(0x2000u16, "a")]);
+        type Fields = HashMap<String, i32>;
+
+        let expected = Fields::from([("a".to_string(), 5)]);
+        let whole = &data[..data.len() - 1];
+        assert_eq!(from_owned::<_, Fields>(whole, &resolver).unwrap(), expected);
+
+        from_slice::<_, Fields>(&data, &resolver).unwrap_err();
+        eu4_builder()
+            .deserialize_reader::<_, Fields, _>(&data[..], &resolver)
+            .unwrap_err();
     }
 }
