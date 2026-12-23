@@ -135,6 +135,7 @@ enum Chdf {
     Leader,
     Monarch,
     MonarchConsort,
+    MonarchForeignHeir,
     MonarchHeir,
     Other,
     Queen,
@@ -168,6 +169,7 @@ impl<'de> de::Deserialize<'de> for Chdf {
                     "monarch" => Ok(Chdf::Monarch),
                     "monarch_heir" => Ok(Chdf::MonarchHeir),
                     "monarch_consort" => Ok(Chdf::MonarchConsort),
+                    "monarch_foreign_heir" => Ok(Chdf::MonarchForeignHeir),
                     "heir" => Ok(Chdf::Heir),
                     "queen" => Ok(Chdf::Queen),
                     "union" => Ok(Chdf::Union),
@@ -241,6 +243,9 @@ impl<'de> de::DeserializeSeed<'de> for ExtendVec<'_> {
                         Chdf::Monarch => CountryEvent::Monarch(map.next_value()?),
                         Chdf::MonarchHeir => CountryEvent::MonarchHeir(map.next_value()?),
                         Chdf::MonarchConsort => CountryEvent::MonarchConsort(map.next_value()?),
+                        Chdf::MonarchForeignHeir => {
+                            CountryEvent::MonarchForeignHeir(map.next_value()?)
+                        }
                         Chdf::Heir => CountryEvent::Heir(map.next_value()?),
                         Chdf::Queen => CountryEvent::Queen(map.next_value()?),
                         Chdf::Union => CountryEvent::Union(map.next_value()?),
