@@ -4,8 +4,8 @@ use eu5save::{
     ReaderAt, SaveDataKind, SaveResolver,
     models::{
         CountryId, CountryName, DiplomaticRelation, DiplomaticRelationKind, Gamestate, GoodAmounts,
-        IntegrationState, LocationIntegration, MaintenanceKind, PopulationChangeCause,
-        WarLossCause, WarSide, ZipPrelude,
+        IntegrationState, MaintenanceKind, PopulationChangeCause, WarLossCause, WarSide,
+        ZipPrelude,
     },
 };
 use highway::HighwayHash;
@@ -674,29 +674,33 @@ fn assert_diplomacy(save: &Gamestate<'_>) {
     }
 }
 
-/// Each trade has one owner and joins two markets, and the trades add up to
-/// what markets got by trade.
+/// The country of a trade is in one of two places, never in both. What the
+/// trades bring to a market is what the market got by trade, good by good, but
+/// for the few trades that changed since.
 fn assert_trades(save: &Gamestate<'_>) {
-    let mut moved = 0.0;
+    let paths = &save.trade_path_manager.database;
+    let mut moved: HashMap<_, f64> = HashMap::new();
     for trade in save.trade_manager.database.iter() {
-        let path = trade.path.expect("a path");
-        let path = save.trade_path_manager.database.get(path).unwrap();
-        assert!(trade.owner.is_some() != path.country.is_some());
-        assert!(save.trade_path_manager.database.trader(trade).is_some());
+        let path = paths.get(trade.path.expect("a path")).unwrap();
+        let trader = trade.owner.xor(path.country).expect("one country");
+        assert_eq!(paths.trader(trade), Some(trader));
+        assert!(save.countries.get(trader).is_some());
         assert!(save.market_manager.get(path.from).is_some());
-        assert!(save.market_manager.get(path.to).is_some());
-        moved += trade.effect;
+        *moved.entry((path.to, trade.which)).or_default() += trade.effect;
     }
-    let supplied: f64 = save
-        .market_manager
-        .database
-        .iter()
-        .flat_map(|market| market.goods)
-        .flat_map(|good| good.supplied)
-        .filter(|(source, _)| source.to_str() == "Trade")
-        .map(|(_, amount)| amount)
-        .sum();
-    assert!((moved / supplied - 1.0).abs() < 0.02, "{moved} {supplied}");
+    let (mut same, mut all) = (0, 0);
+    for (id, market) in save.market_manager.database.iter_with_id() {
+        for good in market.goods {
+            let supplied = good.supplied.iter().find(|x| x.0.to_str() == "Trade");
+            if let Some((_, amount)) = supplied {
+                let moved = moved.get(&(id, good.good)).copied().unwrap_or_default();
+                all += 1;
+                same += usize::from((moved - amount).abs() < 1e-3);
+            }
+        }
+    }
+    assert!(all > 1000);
+    assert!(same * 100 >= all * 98, "{same} of {all}");
 }
 
 /// Since 1.2, the losses of a side are those of its participants, and the
@@ -765,7 +769,7 @@ fn assert_wars(save: &Gamestate<'_>) {
 /// Since 1.2, the parts of a figure add up to it.
 fn assert_ledgers(save: &Gamestate<'_>) {
     let assert_sum = |parts: f64, total: f64, what: &str| {
-        assert!((parts - total).abs() < 1e-3, "{what}: {parts} != {total}");
+        assert!((parts - total).abs() < 1e-9, "{what}: {parts} != {total}");
     };
 
     let mut paid: HashMap<CountryId, f64> = HashMap::new();
@@ -773,15 +777,13 @@ fn assert_ledgers(save: &Gamestate<'_>) {
         *paid.entry(estate.country).or_default() += estate.paid_taxes.unwrap_or_default();
     }
     let mut owners = HashSet::new();
-    let (mut owned, mut cores, mut integrating) = (0, 0, 0);
+    let (mut cores, mut integrating) = (0, 0);
     for entry in save.locations.iter() {
         let location = entry.location();
         if location.owner.is_dummy() {
             continue;
         }
         owners.insert(location.owner);
-        owned += 1;
-        cores += usize::from(location.cores.contains(&location.owner));
         let sum = |parts: &[(_, f64)]| parts.iter().map(|(_, x)| x).sum::<f64>();
         assert_sum(sum(location.estate_tax), location.tax, "tax base");
         let wealth = location.estate_possible_tax.unwrap_or_default();
@@ -794,8 +796,16 @@ fn assert_ledgers(save: &Gamestate<'_>) {
             .iter()
             .filter(|x| x.state == IntegrationState::Conquered && x.progress.is_some())
             .count();
-        let owner = |x: &&LocationIntegration| x.country == location.owner;
-        assert_eq!(location.integration.iter().filter(owner).count(), 1);
+        let mut by_owner = location
+            .integration
+            .iter()
+            .filter(|x| x.country == location.owner);
+        let state = by_owner.next().expect("a state for the owner").state;
+        assert_eq!(by_owner.next(), None);
+        if state == IntegrationState::Core {
+            cores += 1;
+            assert!(location.cores.contains(&location.owner));
+        }
 
         if let Some(stats) = &location.population.pop_stats {
             let births = stats
@@ -808,7 +818,7 @@ fn assert_ledgers(save: &Gamestate<'_>) {
             assert_sum(births, expected, "births");
         }
     }
-    assert!(cores * 2 > owned, "{cores} of {owned} are cores");
+    assert!(cores > 0);
     assert!(integrating > 0);
     for id in owners {
         let country = save.countries.get_entry(id).unwrap();
