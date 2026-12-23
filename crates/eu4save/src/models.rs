@@ -1142,7 +1142,13 @@ pub enum CountryEvent {
     Heir(Monarch),
     MonarchHeir(Monarch),
     MonarchConsort(Monarch),
+    /// The candidate, foreign or not, that an elective monarchy like Poland
+    /// put on the throne. The junior partners it has then record it as well.
+    MonarchForeignHeir(Monarch),
     Queen(Monarch),
+    /// The id of the monarch that a personal union put on this throne. The
+    /// entry with the monarch is often only in the senior partner's history. A
+    /// union from before the start date is dated 1.1.1.
     Union(u32),
     Capital(ProvinceId),
     ChangedCountryNameFrom(String),
@@ -1167,6 +1173,7 @@ impl CountryEvent {
             | CountryEvent::Heir(x)
             | CountryEvent::MonarchHeir(x)
             | CountryEvent::MonarchConsort(x)
+            | CountryEvent::MonarchForeignHeir(x)
             | CountryEvent::Queen(x) => Some(x),
             _ => None,
         }

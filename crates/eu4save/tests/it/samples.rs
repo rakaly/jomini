@@ -467,6 +467,21 @@ pub fn parse_overflowing_losses() -> Result<(), Box<dyn Error>> {
     };
     assert_eq!(consort.regency.as_ref().unwrap().extend, Some(10));
 
+    let CountryEvent::MonarchForeignHeir(elected) =
+        utils::history_ruler(&save, "PLC", "1689.3.14", "August X")
+    else {
+        panic!("expected an elected monarch");
+    };
+    let poland = save
+        .game
+        .countries
+        .iter()
+        .find(|(tag, _)| tag.as_str() == "PLC");
+    assert_eq!(
+        poland.unwrap().1.monarch.as_ref().unwrap().id,
+        elected.id.id
+    );
+
     Ok(())
 }
 
