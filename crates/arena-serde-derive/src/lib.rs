@@ -1,6 +1,8 @@
 use proc_macro::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use syn::{Data, DeriveInput, Fields, LifetimeParam, Lit, Meta, Type, parse_macro_input};
+use syn::{
+    Data, DeriveInput, Fields, LifetimeParam, Lit, Meta, Type, ext::IdentExt, parse_macro_input,
+};
 
 #[proc_macro_derive(ArenaDeserialize, attributes(arena))]
 pub fn derive_arena_deserialize(input: TokenStream) -> TokenStream {
@@ -16,26 +18,17 @@ fn expand_arena_deserialize(input: &DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
     let data = &input.data;
 
-    // Determine the arena lifetime to use
-    let arena_lifetime = determine_arena_lifetime(&input.generics);
-
     match data {
         Data::Struct(data_struct) => match &data_struct.fields {
-            Fields::Named(fields) => expand_struct_with_named_fields(
-                name,
-                &input.generics,
-                &fields.named,
-                &arena_lifetime,
-            ),
-            Fields::Unnamed(fields) => expand_struct_with_unnamed_fields(
-                name,
-                &input.generics,
-                &fields.unnamed,
-                &arena_lifetime,
-            ),
-            Fields::Unit => expand_unit_struct(name, &input.generics, &arena_lifetime),
+            Fields::Named(fields) => {
+                expand_struct_with_named_fields(name, &input.generics, &fields.named)
+            }
+            Fields::Unnamed(fields) => {
+                expand_struct_with_unnamed_fields(name, &input.generics, &fields.unnamed)
+            }
+            Fields::Unit => expand_unit_struct(name, &input.generics),
         },
-        Data::Enum(data_enum) => expand_enum(input, name, data_enum, &arena_lifetime),
+        Data::Enum(data_enum) => expand_enum(input, name, data_enum),
         Data::Union(_) => Err(syn::Error::new_spanned(
             input,
             "ArenaDeserialize does not support unions",
@@ -47,14 +40,21 @@ fn expand_struct_with_named_fields(
     name: &syn::Ident,
     generics: &syn::Generics,
     fields: &syn::punctuated::Punctuated<syn::Field, syn::Token![,]>,
-    arena_lifetime: &str,
 ) -> syn::Result<TokenStream> {
     let field_info: Vec<FieldInfo> = fields
         .iter()
         .map(parse_field_attributes)
         .collect::<syn::Result<Vec<_>>>()?;
 
-    let visitor_name = format_ident!("{}Visitor", name);
+    let name_str = name.unraw().to_string();
+    let ImplGenerics {
+        arena_lifetime,
+        impl_generics,
+        de_impl_generics,
+        impl_ty_generics,
+        ty_generics,
+        where_clause,
+    } = ImplGenerics::new(generics);
 
     // Generate field enum variants
     let field_enums: Vec<_> = field_info
@@ -76,11 +76,13 @@ fn expand_struct_with_named_fields(
         .flat_map(|(i, info)| {
             let variant_name = format_ident!("Field{}", i);
             let field_name = &info.name;
-            let mut matches = vec![quote! { #field_name => Ok(__Field::#variant_name) }];
+            let mut matches =
+                vec![quote! { #field_name => ::core::result::Result::Ok(__Field::#variant_name) }];
 
             // Add aliases
             for alias in &info.aliases {
-                matches.push(quote! { #alias => Ok(__Field::#variant_name) });
+                matches
+                    .push(quote! { #alias => ::core::result::Result::Ok(__Field::#variant_name) });
             }
 
             matches
@@ -94,11 +96,11 @@ fn expand_struct_with_named_fields(
             let field_name = &info.ident;
             if info.duplicated {
                 quote! {
-                    let mut #field_name = arena_serde::ArenaVec::new_in(__allocator);
+                    let mut #field_name = ::arena_serde::ArenaVec::new_in(__allocator);
                 }
             } else {
                 quote! {
-                    let mut #field_name = None;
+                    let mut #field_name = ::core::option::Option::None;
                 }
             }
         })
@@ -121,7 +123,7 @@ fn expand_struct_with_named_fields(
                         "duplicated attribute cannot be combined with deserialize_with",
                     ));
                 }
-                if !is_slice_reference(field_type, arena_lifetime) {
+                if !is_slice_reference(field_type, &arena_lifetime) {
                     return Err(syn::Error::new_spanned(
                         field_type,
                         "duplicated attribute requires a slice reference field like &'arena [T]",
@@ -138,7 +140,7 @@ fn expand_struct_with_named_fields(
                     __Field::#variant_name => {
                         #field_name.push(
                             __map.next_value_seed(
-                                arena_serde::ArenaSeed::<#element_type>::new(__allocator)
+                                ::arena_serde::ArenaSeed::<#element_type>::new(__allocator)
                             )?
                         );
                     }
@@ -146,31 +148,35 @@ fn expand_struct_with_named_fields(
             } else {
                 let deserialize_logic = if let Some(deserialize_with) = &info.deserialize_with {
                     quote! {
-                        #field_name = Some({
-                            struct CustomFieldSeed<'bump> {
-                                allocator: &'bump arena_serde::Arena,
+                        #field_name = ::core::option::Option::Some({
+                            struct __FieldSeed #impl_generics #where_clause {
+                                allocator: &#arena_lifetime ::arena_serde::Arena,
+                                marker: ::core::marker::PhantomData<fn() -> #name #ty_generics>,
                             }
 
-                            impl<'de, 'bump> serde::de::DeserializeSeed<'de> for CustomFieldSeed<'bump> {
+                            impl #de_impl_generics ::serde::de::DeserializeSeed<'__de> for __FieldSeed #impl_ty_generics #where_clause {
                                 type Value = #field_type;
 
-                                fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+                                fn deserialize<__D>(self, __deserializer: __D) -> ::core::result::Result<Self::Value, __D::Error>
                                 where
-                                    D: serde::Deserializer<'de>,
+                                    __D: ::serde::Deserializer<'__de>,
                                 {
-                                    #deserialize_with(deserializer, self.allocator)
+                                    #deserialize_with(__deserializer, self.allocator)
                                 }
                             }
 
-                            __map.next_value_seed(CustomFieldSeed { allocator: __allocator })?
+                            __map.next_value_seed(__FieldSeed {
+                                allocator: __allocator,
+                                marker: ::core::marker::PhantomData::<fn() -> #name #ty_generics>,
+                            })?
                         });
                     }
                 } else {
                     // Every field goes through ArenaDeserialize. Owned types
                     // implement it by forwarding to Deserialize.
                     quote! {
-                        #field_name = Some(__map.next_value_seed(
-                            arena_serde::ArenaSeed::<#field_type>::new(__allocator)
+                        #field_name = ::core::option::Option::Some(__map.next_value_seed(
+                            ::arena_serde::ArenaSeed::<#field_type>::new(__allocator)
                         )?);
                     }
                 };
@@ -178,7 +184,7 @@ fn expand_struct_with_named_fields(
                 Ok(quote! {
                     __Field::#variant_name => {
                         if #field_name.is_some() {
-                            return Err(serde::de::Error::duplicate_field(#field_str));
+                            return ::core::result::Result::Err(::serde::de::Error::duplicate_field(#field_str));
                         }
                         #deserialize_logic
                     }
@@ -192,6 +198,7 @@ fn expand_struct_with_named_fields(
         .iter()
         .map(|info| {
             let field_name = &info.ident;
+            let field_str = &info.name;
             if let (true, Some(DefaultFallback::Path(path))) = (info.duplicated, &info.default) {
                 quote! {
                     let #field_name = if #field_name.is_empty() {
@@ -215,11 +222,11 @@ fn expand_struct_with_named_fields(
             } else if is_option_type(&info.ty) {
                 // For Option types without default, None is a valid value
                 quote! {
-                    let #field_name = #field_name.unwrap_or(None);
+                    let #field_name = #field_name.unwrap_or(::core::option::Option::None);
                 }
             } else {
                 quote! {
-                    let #field_name = #field_name.ok_or_else(|| serde::de::Error::missing_field(stringify!(#field_name)))?;
+                    let #field_name = #field_name.ok_or_else(|| ::serde::de::Error::missing_field(#field_str))?;
                 }
             }
         })
@@ -234,109 +241,100 @@ fn expand_struct_with_named_fields(
         })
         .collect();
 
-    // Handle generics and lifetime
-    let ImplGenerics {
-        arena_lifetime: arena_lifetime_syn,
-        impl_generics: new_impl_generics,
-        ty_generics,
-        where_clause: new_where_clause,
-    } = ImplGenerics::new(generics, arena_lifetime);
-
-    let deser_request = quote! {
-        __deserializer.deserialize_identifier(__FieldVisitor)
-    };
-
     let output = quote! {
-        impl #new_impl_generics arena_serde::ArenaDeserialize<#arena_lifetime_syn> for #name #ty_generics #new_where_clause {
-            fn deserialize_in_arena<'de, D>(deserializer: D, allocator: &#arena_lifetime_syn arena_serde::Arena) -> Result<Self, D::Error>
+        impl #impl_generics ::arena_serde::ArenaDeserialize<#arena_lifetime> for #name #ty_generics #where_clause {
+            fn deserialize_in_arena<'__de, __D>(
+                __deserializer: __D,
+                __allocator: &#arena_lifetime ::arena_serde::Arena,
+            ) -> ::core::result::Result<Self, __D::Error>
             where
-                D: serde::Deserializer<'de>,
+                __D: ::serde::Deserializer<'__de>,
             {
                 #[allow(non_camel_case_types)]
                 enum __Field {
-                    #(#field_enums),* ,
+                    #(#field_enums,)*
                     __ignore,
                 }
 
                 struct __FieldVisitor;
-                impl<'de> ::serde::de::Visitor<'de> for __FieldVisitor {
+
+                impl<'__de> ::serde::de::Visitor<'__de> for __FieldVisitor {
                     type Value = __Field;
-                    fn expecting(
-                        &self,
-                        __formatter: &mut ::std::fmt::Formatter,
-                    ) -> ::std::fmt::Result {
-                        write!(__formatter, "field identifier")
+
+                    fn expecting(&self, __formatter: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
+                        __formatter.write_str("field identifier")
                     }
-                    fn visit_str<__E>(
-                        self,
-                        __value: &str,
-                    ) -> ::std::result::Result<Self::Value, __E>
+
+                    fn visit_str<__E>(self, __value: &str) -> ::core::result::Result<Self::Value, __E>
                     where
                         __E: ::serde::de::Error,
                     {
                         match __value {
-                            #(#field_enum_match),* ,
-                            _ => Ok(__Field::__ignore),
+                            #(#field_enum_match,)*
+                            _ => ::core::result::Result::Ok(__Field::__ignore),
                         }
                     }
-
                 }
 
-                impl<'de> serde::Deserialize<'de> for __Field {
+                impl<'__de> ::serde::Deserialize<'__de> for __Field {
                     #[inline]
-                    fn deserialize<__D>(
-                        __deserializer: __D,
-                    ) -> std::result::Result<Self, __D::Error>
+                    fn deserialize<__D>(__deserializer: __D) -> ::core::result::Result<Self, __D::Error>
                     where
-                        __D: ::serde::Deserializer<'de>,
+                        __D: ::serde::Deserializer<'__de>,
                     {
-                        #deser_request
+                        __deserializer.deserialize_identifier(__FieldVisitor)
                     }
                 }
 
-                struct #visitor_name<#arena_lifetime_syn> {
-                    allocator: &#arena_lifetime_syn arena_serde::Arena,
+                // Items cannot use the generics of the impl around them, so
+                // the visitor declares them again.
+                struct __Visitor #impl_generics #where_clause {
+                    allocator: &#arena_lifetime ::arena_serde::Arena,
+                    marker: ::core::marker::PhantomData<fn() -> #name #ty_generics>,
                 }
 
-                impl<'de, #arena_lifetime_syn> serde::de::Visitor<'de> for #visitor_name<#arena_lifetime_syn> {
+                impl #de_impl_generics ::serde::de::Visitor<'__de> for __Visitor #impl_ty_generics #where_clause {
                     type Value = #name #ty_generics;
 
-                    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                        formatter.write_str(concat!("struct ", stringify!(#name)))
+                    fn expecting(&self, __formatter: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
+                        __formatter.write_str(::core::concat!("struct ", #name_str))
                     }
 
-                    fn visit_map<V>(self, mut __map: V) -> Result<#name #ty_generics, V::Error>
+                    fn visit_map<__A>(self, mut __map: __A) -> ::core::result::Result<Self::Value, __A::Error>
                     where
-                        V: serde::de::MapAccess<'de>,
+                        __A: ::serde::de::MapAccess<'__de>,
                     {
                         let __allocator = self.allocator;
                         #(
                             #field_initializations
                         )*
 
-                        while let Some(__key) = __map.next_key::<__Field>()? {
+                        while let ::core::option::Option::Some(__key) = __map.next_key::<__Field>()? {
                             match __key {
                                 #(#field_handling)*
                                 __Field::__ignore => {
                                     // Skip unknown fields
-                                    __map.next_value::<serde::de::IgnoredAny>()?;
+                                    __map.next_value::<::serde::de::IgnoredAny>()?;
                                 }
                             }
                         }
 
                         #(#field_extractions)*
 
-                        Ok(#name {
+                        ::core::result::Result::Ok(#name {
                             #(#field_assignments,)*
                         })
                     }
                 }
 
-                const FIELDS: &'static [&'static str] = &[#(stringify!(#field_names)),*];
-                deserializer.deserialize_struct(
-                    stringify!(#name),
-                    FIELDS,
-                    #visitor_name { allocator }
+                const __FIELDS: &[&str] = &[#(#field_names),*];
+                __deserializer.deserialize_struct(
+                    #name_str,
+                    __FIELDS,
+                    __Visitor {
+                        allocator: __allocator,
+                        marker: ::core::marker::PhantomData::<fn() -> #name #ty_generics>,
+                    },
                 )
             }
         }
@@ -349,7 +347,6 @@ fn expand_struct_with_unnamed_fields(
     name: &syn::Ident,
     generics: &syn::Generics,
     fields: &syn::punctuated::Punctuated<syn::Field, syn::Token![,]>,
-    arena_lifetime: &str,
 ) -> syn::Result<TokenStream> {
     if fields.len() != 1 {
         return Err(syn::Error::new_spanned(
@@ -361,49 +358,50 @@ fn expand_struct_with_unnamed_fields(
     let field = fields.first().unwrap();
     let field_type = &field.ty;
     let ImplGenerics {
-        arena_lifetime: arena_lifetime_syn,
-        impl_generics: new_impl_generics,
+        arena_lifetime,
+        impl_generics,
         ty_generics,
-        where_clause: new_where_clause,
-    } = ImplGenerics::new(generics, arena_lifetime);
-
-    let deserialize_impl = quote! {
-        let inner = <#field_type as arena_serde::ArenaDeserialize<#arena_lifetime_syn>>::deserialize_in_arena(deserializer, allocator)?;
-        Ok(#name(inner))
-    };
+        where_clause,
+        ..
+    } = ImplGenerics::new(generics);
 
     let output = quote! {
-            impl #new_impl_generics arena_serde::ArenaDeserialize<#arena_lifetime_syn> for #name #ty_generics #new_where_clause {
-            fn deserialize_in_arena<'de, D>(deserializer: D, allocator: &#arena_lifetime_syn arena_serde::Arena) -> Result<Self, D::Error>
+        impl #impl_generics ::arena_serde::ArenaDeserialize<#arena_lifetime> for #name #ty_generics #where_clause {
+            fn deserialize_in_arena<'__de, __D>(
+                __deserializer: __D,
+                __allocator: &#arena_lifetime ::arena_serde::Arena,
+            ) -> ::core::result::Result<Self, __D::Error>
             where
-                D: serde::Deserializer<'de>,
+                __D: ::serde::Deserializer<'__de>,
             {
-                #deserialize_impl
+                <#field_type as ::arena_serde::ArenaDeserialize<#arena_lifetime>>::deserialize_in_arena(__deserializer, __allocator)
+                    .map(#name)
             }
         }
     };
+
     Ok(output.into())
 }
 
-fn expand_unit_struct(
-    name: &syn::Ident,
-    generics: &syn::Generics,
-    arena_lifetime: &str,
-) -> syn::Result<TokenStream> {
+fn expand_unit_struct(name: &syn::Ident, generics: &syn::Generics) -> syn::Result<TokenStream> {
     let ImplGenerics {
-        arena_lifetime: arena_lifetime_syn,
-        impl_generics: new_impl_generics,
+        arena_lifetime,
+        impl_generics,
         ty_generics,
-        where_clause: new_where_clause,
-    } = ImplGenerics::new(generics, arena_lifetime);
+        where_clause,
+        ..
+    } = ImplGenerics::new(generics);
 
     let output = quote! {
-        impl #new_impl_generics arena_serde::ArenaDeserialize<#arena_lifetime_syn> for #name #ty_generics #new_where_clause {
-            fn deserialize_in_arena<'de, D>(deserializer: D, _allocator: &#arena_lifetime_syn arena_serde::Arena) -> Result<Self, D::Error>
+        impl #impl_generics ::arena_serde::ArenaDeserialize<#arena_lifetime> for #name #ty_generics #where_clause {
+            fn deserialize_in_arena<'__de, __D>(
+                __deserializer: __D,
+                _allocator: &#arena_lifetime ::arena_serde::Arena,
+            ) -> ::core::result::Result<Self, __D::Error>
             where
-                D: serde::Deserializer<'de>,
+                __D: ::serde::Deserializer<'__de>,
             {
-                serde::Deserialize::deserialize(deserializer).map(|_: ()| #name)
+                ::serde::Deserialize::deserialize(__deserializer).map(|_: ()| #name)
             }
         }
     };
@@ -426,7 +424,6 @@ fn expand_enum(
     input: &DeriveInput,
     name: &syn::Ident,
     data_enum: &syn::DataEnum,
-    arena_lifetime: &str,
 ) -> syn::Result<TokenStream> {
     let rename_all = parse_enum_attributes(input)?;
 
@@ -453,7 +450,7 @@ fn expand_enum(
         }
 
         let serialized = attrs.rename.unwrap_or_else(|| {
-            let ident = variant.ident.to_string();
+            let ident = variant.ident.unraw().to_string();
             match rename_all {
                 Some(rule) => rule.apply(&ident),
                 None => ident,
@@ -463,13 +460,14 @@ fn expand_enum(
     }
 
     let ImplGenerics {
-        arena_lifetime: arena_lifetime_syn,
-        impl_generics: new_impl_generics,
+        arena_lifetime,
+        impl_generics,
         ty_generics,
-        where_clause: new_where_clause,
-    } = ImplGenerics::new(&input.generics, arena_lifetime);
+        where_clause,
+        ..
+    } = ImplGenerics::new(&input.generics);
 
-    let name_str = name.to_string();
+    let name_str = name.unraw().to_string();
     let variant_idents: Vec<_> = variants.iter().map(|(ident, _)| ident).collect();
     let variant_names: Vec<_> = variants.iter().map(|(_, s)| s.as_str()).collect();
     let variant_bytes: Vec<_> = variants
@@ -481,17 +479,17 @@ fn expand_enum(
         .collect();
 
     let unknown_arm = match &other_variant {
-        Some(_) => quote! { _ => Ok(__Variant::__Other) },
+        Some(_) => quote! { _ => ::core::result::Result::Ok(__Variant::__Other) },
         None => quote! {
-            _ => Err(serde::de::Error::unknown_variant(__value, VARIANTS))
+            _ => ::core::result::Result::Err(::serde::de::Error::unknown_variant(__value, __VARIANTS))
         },
     };
     let unknown_bytes_arm = match &other_variant {
-        Some(_) => quote! { _ => Ok(__Variant::__Other) },
+        Some(_) => quote! { _ => ::core::result::Result::Ok(__Variant::__Other) },
         None => quote! {
             _ => {
-                let __value = String::from_utf8_lossy(__value);
-                Err(serde::de::Error::unknown_variant(&__value, VARIANTS))
+                let __value = ::std::string::String::from_utf8_lossy(__value);
+                ::core::result::Result::Err(::serde::de::Error::unknown_variant(&__value, __VARIANTS))
             }
         },
     };
@@ -500,12 +498,15 @@ fn expand_enum(
         .map(|ident| quote! { __Variant::__Other => #name::#ident, });
 
     let output = quote! {
-        impl #new_impl_generics arena_serde::ArenaDeserialize<#arena_lifetime_syn> for #name #ty_generics #new_where_clause {
-            fn deserialize_in_arena<'de, D>(deserializer: D, _allocator: &#arena_lifetime_syn arena_serde::Arena) -> Result<Self, D::Error>
+        impl #impl_generics ::arena_serde::ArenaDeserialize<#arena_lifetime> for #name #ty_generics #where_clause {
+            fn deserialize_in_arena<'__de, __D>(
+                __deserializer: __D,
+                _allocator: &#arena_lifetime ::arena_serde::Arena,
+            ) -> ::core::result::Result<Self, __D::Error>
             where
-                D: serde::Deserializer<'de>,
+                __D: ::serde::Deserializer<'__de>,
             {
-                const VARIANTS: &[&str] = &[#(#variant_names),*];
+                const __VARIANTS: &[&str] = &[#(#variant_names),*];
 
                 enum __Variant {
                     #(#tags,)*
@@ -514,70 +515,70 @@ fn expand_enum(
 
                 struct __VariantVisitor;
 
-                impl<'de> serde::de::Visitor<'de> for __VariantVisitor {
+                impl<'__de> ::serde::de::Visitor<'__de> for __VariantVisitor {
                     type Value = __Variant;
 
-                    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                        formatter.write_str("variant identifier")
+                    fn expecting(&self, __formatter: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
+                        __formatter.write_str("variant identifier")
                     }
 
-                    fn visit_str<E>(self, __value: &str) -> Result<Self::Value, E>
+                    fn visit_str<__E>(self, __value: &str) -> ::core::result::Result<Self::Value, __E>
                     where
-                        E: serde::de::Error,
+                        __E: ::serde::de::Error,
                     {
                         match __value {
-                            #(#variant_names => Ok(__Variant::#tags),)*
+                            #(#variant_names => ::core::result::Result::Ok(__Variant::#tags),)*
                             #unknown_arm
                         }
                     }
 
-                    fn visit_bytes<E>(self, __value: &[u8]) -> Result<Self::Value, E>
+                    fn visit_bytes<__E>(self, __value: &[u8]) -> ::core::result::Result<Self::Value, __E>
                     where
-                        E: serde::de::Error,
+                        __E: ::serde::de::Error,
                     {
                         match __value {
-                            #(#variant_bytes => Ok(__Variant::#tags),)*
+                            #(#variant_bytes => ::core::result::Result::Ok(__Variant::#tags),)*
                             #unknown_bytes_arm
                         }
                     }
                 }
 
-                impl<'de> serde::Deserialize<'de> for __Variant {
-                    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+                impl<'__de> ::serde::Deserialize<'__de> for __Variant {
+                    fn deserialize<__D>(__deserializer: __D) -> ::core::result::Result<Self, __D::Error>
                     where
-                        D: serde::Deserializer<'de>,
+                        __D: ::serde::Deserializer<'__de>,
                     {
-                        deserializer.deserialize_identifier(__VariantVisitor)
+                        __deserializer.deserialize_identifier(__VariantVisitor)
                     }
                 }
 
                 struct __Visitor;
 
-                impl<'de> serde::de::Visitor<'de> for __Visitor {
+                impl<'__de> ::serde::de::Visitor<'__de> for __Visitor {
                     type Value = #name;
 
-                    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                        formatter.write_str(concat!("enum ", #name_str))
+                    fn expecting(&self, __formatter: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
+                        __formatter.write_str(::core::concat!("enum ", #name_str))
                     }
 
-                    fn visit_enum<A>(self, data: A) -> Result<Self::Value, A::Error>
+                    fn visit_enum<__A>(self, data: __A) -> ::core::result::Result<Self::Value, __A::Error>
                     where
-                        A: serde::de::EnumAccess<'de>,
+                        __A: ::serde::de::EnumAccess<'__de>,
                     {
-                        let (variant, access) = serde::de::EnumAccess::variant::<__Variant>(data)?;
-                        serde::de::VariantAccess::unit_variant(access)?;
-                        Ok(match variant {
+                        let (variant, access) = ::serde::de::EnumAccess::variant::<__Variant>(data)?;
+                        ::serde::de::VariantAccess::unit_variant(access)?;
+                        ::core::result::Result::Ok(match variant {
                             #(__Variant::#tags => #name::#variant_idents,)*
                             #other_match_arm
                             // Unreachable when no variant is marked `other`:
                             // the identifier visitor returns an error instead.
                             #[allow(unreachable_patterns)]
-                            __Variant::__Other => unreachable!(),
+                            __Variant::__Other => ::core::unreachable!(),
                         })
                     }
                 }
 
-                deserializer.deserialize_enum(#name_str, VARIANTS, __Visitor)
+                __deserializer.deserialize_enum(#name_str, __VARIANTS, __Visitor)
             }
         }
     };
@@ -739,34 +740,48 @@ fn parse_variant_attributes(variant: &syn::Variant) -> syn::Result<VariantAttrib
 
 /// The generics of the generated `ArenaDeserialize` impl.
 struct ImplGenerics {
+    /// The first lifetime of the type, or `'bump` when it has none.
     arena_lifetime: syn::Lifetime,
+    /// The parameters of the type and the arena lifetime.
     impl_generics: proc_macro2::TokenStream,
+    /// `impl_generics` and the `'__de` lifetime of the input.
+    de_impl_generics: proc_macro2::TokenStream,
+    /// The arguments for an item declared with `impl_generics`.
+    impl_ty_generics: proc_macro2::TokenStream,
+    /// The arguments for the type itself.
     ty_generics: proc_macro2::TokenStream,
     where_clause: proc_macro2::TokenStream,
 }
 
 impl ImplGenerics {
-    /// Add the arena lifetime to the impl generics when the type does not
-    /// declare it.
-    fn new(generics: &syn::Generics, arena_lifetime: &str) -> Self {
-        let lifetime = syn::Lifetime::new(&format!("'{arena_lifetime}"), Span::call_site().into());
-        let (_, ty_generics, _) = generics.split_for_impl();
+    fn new(generics: &syn::Generics) -> Self {
+        let with_lifetime = |generics: &syn::Generics, lifetime: &syn::Lifetime| {
+            let mut generics = generics.clone();
+            let param = syn::GenericParam::Lifetime(LifetimeParam::new(lifetime.clone()));
+            generics.params.insert(0, param);
+            generics
+        };
 
-        let mut impl_generics = generics.clone();
-        if !generics
-            .lifetimes()
-            .any(|lt| lt.lifetime.ident == arena_lifetime)
-        {
-            impl_generics.params.insert(
-                0,
-                syn::GenericParam::Lifetime(LifetimeParam::new(lifetime.clone())),
-            );
-        }
-        let (impl_generics, _, where_clause) = impl_generics.split_for_impl();
+        let (arena_lifetime, arena_generics) = match generics.lifetimes().next() {
+            Some(param) => (param.lifetime.clone(), generics.clone()),
+            None => {
+                let lifetime = syn::Lifetime::new("'bump", Span::call_site().into());
+                let generics = with_lifetime(generics, &lifetime);
+                (lifetime, generics)
+            }
+        };
+        let de_lifetime = syn::Lifetime::new("'__de", Span::call_site().into());
+        let de_generics = with_lifetime(&arena_generics, &de_lifetime);
+
+        let (_, ty_generics, where_clause) = generics.split_for_impl();
+        let (impl_generics, impl_ty_generics, _) = arena_generics.split_for_impl();
+        let (de_impl_generics, _, _) = de_generics.split_for_impl();
 
         Self {
-            arena_lifetime: lifetime,
+            arena_lifetime,
             impl_generics: quote!(#impl_generics),
+            de_impl_generics: quote!(#de_impl_generics),
+            impl_ty_generics: quote!(#impl_ty_generics),
             ty_generics: quote!(#ty_generics),
             where_clause: quote!(#where_clause),
         }
@@ -796,7 +811,7 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
     // The field is also a local variable of the impl, which must not hide a
     // function of the same name in `default = "path"`.
     ident.set_span(ident.span().resolved_at(proc_macro2::Span::mixed_site()));
-    let name = ident.to_string();
+    let name = ident.unraw().to_string();
     let ty = field.ty.clone();
     let mut aliases = Vec::new();
     let mut default = None;
@@ -887,20 +902,6 @@ fn parse_field_attributes(field: &syn::Field) -> syn::Result<FieldInfo> {
     })
 }
 
-/// Determine the arena lifetime for the struct.
-/// Returns the lifetime identifier string (e.g., "bump", "a", "arena").
-///
-/// If the struct has existing lifetime parameters, uses the first one as the arena lifetime.
-/// Otherwise, creates and returns "bump".
-fn determine_arena_lifetime(generics: &syn::Generics) -> String {
-    // Check if there's an existing lifetime parameter
-    if let Some(lifetime_param) = generics.lifetimes().next() {
-        lifetime_param.lifetime.ident.to_string()
-    } else {
-        "bump".to_string()
-    }
-}
-
 fn is_option_type(ty: &Type) -> bool {
     match ty {
         Type::Path(type_path) => {
@@ -914,19 +915,12 @@ fn is_option_type(ty: &Type) -> bool {
     }
 }
 
-fn is_slice_reference(ty: &Type, arena_lifetime: &str) -> bool {
+/// Check for a reference to a slice with the arena lifetime.
+fn is_slice_reference(ty: &Type, arena_lifetime: &syn::Lifetime) -> bool {
     match ty {
         Type::Reference(type_ref) => {
-            // Check if it's a reference to a slice with arena lifetime
-            if let Some(lifetime) = &type_ref.lifetime {
-                if lifetime.ident == arena_lifetime {
-                    matches!(*type_ref.elem, Type::Slice(_))
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
+            type_ref.lifetime.as_ref() == Some(arena_lifetime)
+                && matches!(*type_ref.elem, Type::Slice(_))
         }
         _ => false,
     }

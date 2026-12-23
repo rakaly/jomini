@@ -11,6 +11,10 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+// The derive macro names this crate as `::arena_serde`.
+#[cfg(test)]
+extern crate self as arena_serde;
+
 pub use arena_serde_derive::ArenaDeserialize;
 pub use bumpalo::collections::{String as ArenaString, Vec as ArenaVec};
 
@@ -455,9 +459,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // The derive macro names this crate as `arena_serde`.
-    use crate as arena_serde;
 
     // Example custom deserializer function
     fn deserialize_map_as_pair_seq<'de, 'bump, D>(
