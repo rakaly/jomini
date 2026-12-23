@@ -72,6 +72,19 @@ fn is_space(b: u8) -> bool {
     )
 }
 
+/// What a scan of the window came to.
+enum Step {
+    Token(TokenKind),
+    /// The data ended between two tokens.
+    End,
+    /// Scan for a token from the start of the window.
+    Scan,
+    /// The window ended first. Read more data after its last bytes, whose
+    /// number is the second field, and continue at an offset into them, the
+    /// third field.
+    Refill(ParseState, usize, usize),
+}
+
 /// Scan a [Read] implementation for text [Token]s
 ///
 /// Example of computing the max nesting depth using a [TokenReader].
@@ -249,12 +262,12 @@ impl<'a> TokenReader<'a> {
     ///
     /// `carry_over` must not exceed the length of the window, nor `offset` the
     /// carry over.
-    unsafe fn next_kind_refill(
+    unsafe fn refill_step(
         &mut self,
         state: ParseState,
         carry_over: usize,
         offset: usize,
-    ) -> Result<Option<TokenKind>, ReaderError> {
+    ) -> Result<Step, ReaderError> {
         unsafe {
             let (window_start, window_end) = self.window_ptrs();
             self.advance_to(window_start, window_end.sub(carry_over));
@@ -265,25 +278,25 @@ impl<'a> TokenReader<'a> {
                         // should have made forward progress.
                         if carry_over == 0 || self.source.window().first() == Some(&b'#') {
                             self.advance(carry_over);
-                            Ok(None)
+                            Ok(Step::End)
                         } else {
                             Err(self.eof_error())
                         }
                     }
                     ParseState::Bom => {
                         self.bom_checked = true;
-                        self.next_kind_fallback()
+                        Ok(Step::Scan)
                     }
                     ParseState::Quote => Err(self.eof_error()),
                     ParseState::Unquoted => {
                         let (start, end) = self.window_ptrs();
                         self.advance_to(start, end);
                         self.set_scalar(start, end);
-                        Ok(Some(TokenKind::Unquoted))
+                        Ok(Step::Token(TokenKind::Unquoted))
                     }
                 },
                 Ok(_) => match state {
-                    ParseState::None | ParseState::Bom => self.next_kind_fallback(),
+                    ParseState::None | ParseState::Bom => Ok(Step::Scan),
                     ParseState::Quote => {
                         let (window_start, end) = self.window_ptrs();
                         let mut ptr = window_start.add(offset);
@@ -300,14 +313,14 @@ impl<'a> TokenReader<'a> {
                             } else {
                                 self.advance_to(window_start, ptr.add(1));
                                 self.set_scalar(window_start, ptr);
-                                return Ok(Some(TokenKind::Quoted));
+                                return Ok(Step::Token(TokenKind::Quoted));
                             }
                         }
 
                         // buffer or prior read too small
                         let len = self.source.window_len();
                         let offset = ptr.offset_from(window_start) as usize;
-                        self.next_kind_refill(ParseState::Quote, len, offset)
+                        Ok(Step::Refill(ParseState::Quote, len, offset))
                     }
                     ParseState::Unquoted => {
                         let (window_start, end) = self.window_ptrs();
@@ -318,13 +331,13 @@ impl<'a> TokenReader<'a> {
                             } else {
                                 self.advance_to(window_start, ptr);
                                 self.set_scalar(window_start, ptr);
-                                return Ok(Some(TokenKind::Unquoted));
+                                return Ok(Step::Token(TokenKind::Unquoted));
                             }
                         }
 
                         // buffer or prior read too small
                         let len = self.source.window_len();
-                        self.next_kind_refill(ParseState::Unquoted, len, len)
+                        Ok(Step::Refill(ParseState::Unquoted, len, len))
                     }
                 },
                 Err(e) => Err(self.parser_error(e)),
@@ -332,14 +345,33 @@ impl<'a> TokenReader<'a> {
         }
     }
 
+    /// The slow path of [`next_kind_opt`](Self::next_kind_opt), which also reads
+    /// more data. A reader can return one byte at a time, so this loops and
+    /// doesn't recurse.
     fn next_kind_fallback(&mut self) -> Result<Option<TokenKind>, ReaderError> {
+        let mut step = Step::Scan;
+        loop {
+            step = match step {
+                Step::Token(kind) => return Ok(Some(kind)),
+                Step::End => return Ok(None),
+                Step::Scan => self.scan_window(),
+                // SAFETY: both steps give lengths within the window.
+                Step::Refill(state, carry_over, offset) => unsafe {
+                    self.refill_step(state, carry_over, offset)?
+                },
+            };
+        }
+    }
+
+    #[inline(always)]
+    fn scan_window(&mut self) -> Step {
         unsafe {
             let (window_start, end) = self.window_ptrs();
             let mut ptr = window_start;
 
             loop {
                 if ptr == end {
-                    return self.next_kind_refill(ParseState::None, 0, 0);
+                    return Step::Refill(ParseState::None, 0, 0);
                 }
 
                 match *ptr {
@@ -350,7 +382,7 @@ impl<'a> TokenReader<'a> {
                             ptr = ptr.add(1);
                             if ptr == end {
                                 let carry_over = end.offset_from(start_ptr) as usize;
-                                return self.next_kind_refill(ParseState::None, carry_over, 0);
+                                return Step::Refill(ParseState::None, carry_over, 0);
                             } else if *ptr == b'\n' {
                                 break;
                             }
@@ -358,11 +390,11 @@ impl<'a> TokenReader<'a> {
                     }
                     b'{' => {
                         self.advance_to(window_start, ptr.add(1));
-                        return Ok(Some(TokenKind::Open));
+                        return Step::Token(TokenKind::Open);
                     }
                     b'}' => {
                         self.advance_to(window_start, ptr.add(1));
-                        return Ok(Some(TokenKind::Close));
+                        return Step::Token(TokenKind::Close);
                     }
                     b'"' => {
                         ptr = ptr.add(1);
@@ -370,11 +402,7 @@ impl<'a> TokenReader<'a> {
                         loop {
                             if ptr == end {
                                 let carry_over = end.offset_from(start_ptr) as usize;
-                                return self.next_kind_refill(
-                                    ParseState::Quote,
-                                    carry_over,
-                                    carry_over,
-                                );
+                                return Step::Refill(ParseState::Quote, carry_over, carry_over);
                             }
 
                             if *ptr == b'\\' {
@@ -382,7 +410,7 @@ impl<'a> TokenReader<'a> {
                                 ptr = ptr.offset(advance);
                                 if ptr == end {
                                     let carry_over = end.offset_from(start_ptr) as usize;
-                                    return self.next_kind_refill(
+                                    return Step::Refill(
                                         ParseState::Quote,
                                         carry_over,
                                         carry_over - (2 - advance as usize),
@@ -393,7 +421,7 @@ impl<'a> TokenReader<'a> {
                             } else {
                                 self.advance_to(window_start, ptr.add(1));
                                 self.set_scalar(start_ptr, ptr);
-                                return Ok(Some(TokenKind::Quoted));
+                                return Step::Token(TokenKind::Quoted);
                             }
                         }
                     }
@@ -401,7 +429,7 @@ impl<'a> TokenReader<'a> {
                         let start_ptr = ptr;
                         ptr = ptr.add(1);
                         if ptr == end {
-                            return self.next_kind_refill(ParseState::None, 1, 0);
+                            return Step::Refill(ParseState::None, 1, 0);
                         }
 
                         if *ptr == b'[' {
@@ -409,12 +437,12 @@ impl<'a> TokenReader<'a> {
                             loop {
                                 if ptr == end {
                                     let carry_over = end.offset_from(start_ptr) as usize;
-                                    return self.next_kind_refill(ParseState::None, carry_over, 0);
+                                    return Step::Refill(ParseState::None, carry_over, 0);
                                 } else if *ptr == b']' {
                                     ptr = ptr.add(1);
                                     self.advance_to(window_start, ptr);
                                     self.set_scalar(start_ptr, ptr);
-                                    return Ok(Some(TokenKind::Unquoted));
+                                    return Step::Token(TokenKind::Unquoted);
                                 } else {
                                     ptr = ptr.add(1);
                                 }
@@ -423,7 +451,7 @@ impl<'a> TokenReader<'a> {
                             loop {
                                 if ptr == end {
                                     let carry_over = end.offset_from(start_ptr) as usize;
-                                    return self.next_kind_refill(
+                                    return Step::Refill(
                                         ParseState::Unquoted,
                                         carry_over,
                                         carry_over,
@@ -433,7 +461,7 @@ impl<'a> TokenReader<'a> {
                                 } else {
                                     self.advance_to(window_start, ptr);
                                     self.set_scalar(start_ptr, ptr);
-                                    return Ok(Some(TokenKind::Unquoted));
+                                    return Step::Token(TokenKind::Unquoted);
                                 }
                             }
                         }
@@ -441,31 +469,31 @@ impl<'a> TokenReader<'a> {
                     b'=' => {
                         ptr = ptr.add(1);
                         if ptr == end {
-                            return self.next_kind_refill(ParseState::None, 1, 0);
+                            return Step::Refill(ParseState::None, 1, 0);
                         } else if *ptr != b'=' {
                             self.advance_to(window_start, ptr);
-                            return Ok(Some(TokenKind::Operator(Operator::Equal)));
+                            return Step::Token(TokenKind::Operator(Operator::Equal));
                         } else {
                             self.advance_to(window_start, ptr.add(1));
-                            return Ok(Some(TokenKind::Operator(Operator::Exact)));
+                            return Step::Token(TokenKind::Operator(Operator::Exact));
                         }
                     }
                     b'<' => {
                         ptr = ptr.add(1);
                         if ptr == end {
-                            return self.next_kind_refill(ParseState::None, 1, 0);
+                            return Step::Refill(ParseState::None, 1, 0);
                         } else if *ptr != b'=' {
                             self.advance_to(window_start, ptr);
-                            return Ok(Some(TokenKind::Operator(Operator::LessThan)));
+                            return Step::Token(TokenKind::Operator(Operator::LessThan));
                         } else {
                             self.advance_to(window_start, ptr.add(1));
-                            return Ok(Some(TokenKind::Operator(Operator::LessThanEqual)));
+                            return Step::Token(TokenKind::Operator(Operator::LessThanEqual));
                         }
                     }
                     b'!' => {
                         ptr = ptr.add(1);
                         if ptr == end {
-                            return self.next_kind_refill(ParseState::None, 1, 0);
+                            return Step::Refill(ParseState::None, 1, 0);
                         }
 
                         if *ptr == b'=' {
@@ -473,12 +501,12 @@ impl<'a> TokenReader<'a> {
                         }
 
                         self.advance_to(window_start, ptr);
-                        return Ok(Some(TokenKind::Operator(Operator::NotEqual)));
+                        return Step::Token(TokenKind::Operator(Operator::NotEqual));
                     }
                     b'?' => {
                         ptr = ptr.add(1);
                         if ptr == end {
-                            return self.next_kind_refill(ParseState::None, 1, 0);
+                            return Step::Refill(ParseState::None, 1, 0);
                         }
 
                         if *ptr == b'=' {
@@ -486,20 +514,20 @@ impl<'a> TokenReader<'a> {
                         }
 
                         self.advance_to(window_start, ptr);
-                        return Ok(Some(TokenKind::Operator(Operator::Exists)));
+                        return Step::Token(TokenKind::Operator(Operator::Exists));
                     }
                     b'>' => {
                         ptr = ptr.add(1);
                         if ptr == end {
-                            return self.next_kind_refill(ParseState::None, 1, 0);
+                            return Step::Refill(ParseState::None, 1, 0);
                         }
 
                         if *ptr != b'=' {
                             self.advance_to(window_start, ptr);
-                            return Ok(Some(TokenKind::Operator(Operator::GreaterThan)));
+                            return Step::Token(TokenKind::Operator(Operator::GreaterThan));
                         } else {
                             self.advance_to(window_start, ptr.add(1));
-                            return Ok(Some(TokenKind::Operator(Operator::GreaterThanEqual)));
+                            return Step::Token(TokenKind::Operator(Operator::GreaterThanEqual));
                         }
                     }
                     // The bytes of a BOM are letters in Windows-1252, so they
@@ -514,7 +542,7 @@ impl<'a> TokenReader<'a> {
                             ptr = ptr.add(BOM.len());
                         } else if BOM.starts_with(window) {
                             let len = window.len();
-                            return self.next_kind_refill(ParseState::Bom, len, 0);
+                            return Step::Refill(ParseState::Bom, len, 0);
                         }
                         self.bom_checked = true;
                     }
@@ -524,15 +552,11 @@ impl<'a> TokenReader<'a> {
                             ptr = ptr.add(1);
                             if ptr == end {
                                 let carry_over = end.offset_from(start_ptr) as usize;
-                                return self.next_kind_refill(
-                                    ParseState::Unquoted,
-                                    carry_over,
-                                    carry_over,
-                                );
+                                return Step::Refill(ParseState::Unquoted, carry_over, carry_over);
                             } else if is_boundary(*ptr) {
                                 self.advance_to(window_start, ptr);
                                 self.set_scalar(start_ptr, ptr);
-                                return Ok(Some(TokenKind::Unquoted));
+                                return Step::Token(TokenKind::Unquoted);
                             }
                         }
                     }
@@ -1332,6 +1356,32 @@ mod test {
                 assert_eq!(collect(reader), Ok(expected.clone()), "read size {max}");
             }
         }
+    }
+
+    /// A token that arrives in many reads must not use stack for each of them.
+    /// Debug builds don't turn a tail call into a loop.
+    #[rstest]
+    #[case::quoted(b"\"", b"\"")]
+    #[case::unquoted(b"", b"")]
+    #[case::variable(b"@", b"")]
+    #[case::calculation(b"@[", b"]")]
+    #[case::comment(b"#", b"\n a")]
+    #[case::whitespace(b"   ", b"")]
+    fn test_long_token_in_short_reads(#[case] open: &[u8], #[case] close: &[u8]) {
+        let len = if cfg!(miri) { 50 } else { 20_000 };
+        let data = [open, &vec![b'x'; len], close].concat();
+        let reader = TokenReader::new(ShortReads {
+            data: &data,
+            max: 1,
+        });
+        assert_eq!(collect(reader).unwrap().len(), 1);
+
+        let data = vec![b' '; len];
+        let reader = TokenReader::new(ShortReads {
+            data: &data,
+            max: 1,
+        });
+        assert_eq!(collect(reader).unwrap().len(), 0);
     }
 
     #[rstest]
