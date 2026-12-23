@@ -46,7 +46,7 @@ impl From<WarId> for u32 {
 /// mostly civil wars.
 #[derive(Debug, ArenaDeserialize, PartialEq)]
 pub struct War<'bump> {
-    #[arena(alias = "war_name")]
+    #[arena(default, alias = "war_name", deserialize_with = "deserialize_war_name")]
     pub name: Option<WarName<'bump>>,
     pub start_date: Eu5Date,
     /// `None` while the war goes on.
@@ -99,51 +99,50 @@ pub struct WarName<'bump> {
     pub second: Option<CountryName<'bump>>,
 }
 
-impl<'bump> ArenaDeserialize<'bump> for WarName<'bump> {
-    fn deserialize_in_arena<'de, D>(
-        deserializer: D,
-        allocator: &'bump arena_serde::Arena,
-    ) -> Result<Self, D::Error>
-    where
-        D: de::Deserializer<'de>,
-    {
-        #[derive(ArenaDeserialize)]
-        struct WarNameRaw<'bump> {
-            name: BStr<'bump>,
-            ordinal: Option<u32>,
-            #[arena(default)]
-            bases: Bases<'bump>,
-            // 1.0 has the names here and not in `bases`.
-            first: Option<CountryName<'bump>>,
-            second: Option<CountryName<'bump>>,
-        }
-
-        #[derive(Default, ArenaDeserialize)]
-        struct Bases<'bump> {
-            #[arena(alias = "First")]
-            first: Option<CountryName<'bump>>,
-            #[arena(alias = "Second")]
-            second: Option<CountryName<'bump>>,
-        }
-
-        // Scripted wars at the start of a campaign have only a key.
-        Ok(
-            match StringOr::<WarNameRaw>::deserialize_in_arena(deserializer, allocator)? {
-                StringOr::String(template) => WarName {
-                    template,
-                    ordinal: None,
-                    first: None,
-                    second: None,
-                },
-                StringOr::Block(raw) => WarName {
-                    template: raw.name,
-                    ordinal: raw.ordinal,
-                    first: raw.bases.first.or(raw.first),
-                    second: raw.bases.second.or(raw.second),
-                },
-            },
-        )
+/// A block without a template is `None`.
+fn deserialize_war_name<'de, 'bump, D>(
+    deserializer: D,
+    allocator: &'bump arena_serde::Arena,
+) -> Result<Option<WarName<'bump>>, D::Error>
+where
+    D: de::Deserializer<'de>,
+{
+    #[derive(ArenaDeserialize)]
+    struct WarNameRaw<'bump> {
+        name: Option<BStr<'bump>>,
+        ordinal: Option<u32>,
+        #[arena(default)]
+        bases: Bases<'bump>,
+        // 1.0 has the names here and not in `bases`.
+        first: Option<CountryName<'bump>>,
+        second: Option<CountryName<'bump>>,
     }
+
+    #[derive(Default, ArenaDeserialize)]
+    struct Bases<'bump> {
+        #[arena(alias = "First")]
+        first: Option<CountryName<'bump>>,
+        #[arena(alias = "Second")]
+        second: Option<CountryName<'bump>>,
+    }
+
+    // Scripted wars at the start of a campaign have only a key.
+    Ok(
+        match StringOr::<WarNameRaw>::deserialize_in_arena(deserializer, allocator)? {
+            StringOr::String(template) => Some(WarName {
+                template,
+                ordinal: None,
+                first: None,
+                second: None,
+            }),
+            StringOr::Block(raw) => raw.name.map(|template| WarName {
+                template,
+                ordinal: raw.ordinal,
+                first: raw.bases.first.or(raw.first),
+                second: raw.bases.second.or(raw.second),
+            }),
+        },
+    )
 }
 
 #[derive(Debug, PartialEq)]
@@ -536,6 +535,7 @@ mod tests {
         assert_eq!(name.second.unwrap().name().to_str(), "KSH");
         let name = parse(r#"war_name="SCALIGER_WAR_NAME""#, &arena).name;
         assert_eq!(name.unwrap().template.to_str(), "SCALIGER_WAR_NAME");
+        assert_eq!(parse("war_name={ }", &arena).name, None);
     }
 
     #[test]

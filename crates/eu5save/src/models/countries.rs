@@ -505,10 +505,10 @@ pub struct CountryNameObject<'bump> {
     #[arena(default)]
     pub name: Option<BStr<'bump>>,
     /// Localization key (and any template variables) for the display name.
-    #[arena(default)]
+    #[arena(default, deserialize_with = "deserialize_override")]
     pub override_name: Option<CountryNameOverride<'bump>>,
     /// Localization key (and any template variables) for the adjective form.
-    #[arena(default)]
+    #[arena(default, deserialize_with = "deserialize_override")]
     pub override_adj: Option<CountryNameOverride<'bump>>,
     /// String-keyed localization entries such as `"Adjective"="YMT_ADJ"`.
     #[arena(default)]
@@ -538,54 +538,49 @@ pub struct CountryNameVariable<'bump> {
     pub value: BStr<'bump>,
 }
 
-impl<'bump> ArenaDeserialize<'bump> for CountryNameOverride<'bump> {
-    fn deserialize_in_arena<'de, D>(
-        deserializer: D,
-        allocator: &'bump arena_serde::Arena,
-    ) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(ArenaDeserialize)]
-        struct OverrideBlock<'bump> {
-            key: BStr<'bump>,
-            #[arena(default)]
-            variables: &'bump [VariableBlock<'bump>],
-        }
-
-        #[derive(Debug, ArenaDeserialize)]
-        struct VariableBlock<'bump> {
-            key: BStr<'bump>,
-            value: Option<StringOr<'bump, ValueBlock<'bump>>>,
-        }
-
-        #[derive(Debug, ArenaDeserialize)]
-        struct ValueBlock<'bump> {
-            // A value without a key is not a text.
-            key: Option<BStr<'bump>>,
-        }
-
-        let block = match StringOr::<OverrideBlock>::deserialize_in_arena(deserializer, allocator)?
-        {
-            StringOr::String(key) => OverrideBlock {
-                key,
-                variables: &[],
-            },
-            StringOr::Block(block) => block,
-        };
-        let variables = block.variables.iter().filter_map(|x| {
-            let value = match x.value.as_ref()? {
-                StringOr::String(key) => *key,
-                StringOr::Block(block) => block.key?,
-            };
-            Some(CountryNameVariable { key: x.key, value })
-        });
-        Ok(CountryNameOverride {
-            key: block.key,
-            variables: bumpalo::collections::Vec::from_iter_in(variables, allocator)
-                .into_bump_slice(),
-        })
+/// A block without a `key` names nothing, so it is `None`.
+fn deserialize_override<'de, 'bump, D>(
+    deserializer: D,
+    allocator: &'bump arena_serde::Arena,
+) -> Result<Option<CountryNameOverride<'bump>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(ArenaDeserialize)]
+    struct OverrideBlock<'bump> {
+        key: Option<BStr<'bump>>,
+        #[arena(default)]
+        variables: &'bump [VariableBlock<'bump>],
     }
+
+    #[derive(Debug, ArenaDeserialize)]
+    struct VariableBlock<'bump> {
+        key: Option<BStr<'bump>>,
+        value: Option<StringOr<'bump, ValueBlock<'bump>>>,
+    }
+
+    #[derive(Debug, ArenaDeserialize)]
+    struct ValueBlock<'bump> {
+        // A value without a key is not a text.
+        key: Option<BStr<'bump>>,
+    }
+
+    let (key, variables) =
+        match StringOr::<OverrideBlock>::deserialize_in_arena(deserializer, allocator)? {
+            StringOr::String(key) => (Some(key), &[][..]),
+            StringOr::Block(block) => (block.key, block.variables),
+        };
+    let variables = variables.iter().filter_map(|x| {
+        let value = match x.value.as_ref()? {
+            StringOr::String(key) => *key,
+            StringOr::Block(block) => block.key?,
+        };
+        Some(CountryNameVariable { key: x.key?, value })
+    });
+    Ok(key.map(|key| CountryNameOverride {
+        key,
+        variables: bumpalo::collections::Vec::from_iter_in(variables, allocator).into_bump_slice(),
+    }))
 }
 
 #[derive(Debug, Clone, ArenaDeserialize)]
@@ -1232,6 +1227,28 @@ mod tests {
         assert_eq!(on.variables.len(), 2);
         assert_eq!(on.variables[1].key.to_str(), "SUFFIX");
         assert_eq!(on.variables[1].value.to_str(), "b");
+    }
+
+    #[test]
+    fn country_name_override_without_keys() {
+        let allocator = arena_serde::Arena::new();
+        let name = deserialize_country_name(
+            r#"country_name={
+                name="CLR"
+                override_name={ }
+                override_adj={ key="ADJ_KEY" variables={ { value="a" } { key="ADJ" value="b" } } }
+            }"#,
+            &allocator,
+        );
+        let CountryName::Object(obj) = name else {
+            panic!("expected Object")
+        };
+        assert_eq!(obj.name.unwrap().to_str(), "CLR");
+        assert_eq!(obj.override_name, None);
+        let adj = obj.override_adj.unwrap();
+        assert_eq!(adj.key.to_str(), "ADJ_KEY");
+        assert_eq!(adj.variables.len(), 1);
+        assert_eq!(adj.variables[0].key.to_str(), "ADJ");
     }
 
     #[test]
