@@ -64,6 +64,17 @@ enum ParseState {
     Unquoted,
 }
 
+/// Bytes between tokens that have no meaning. They are the ones that
+/// [`TextDeserializer`](crate::TextDeserializer) skips, and a superset of the
+/// ones that [`leading_whitespace`] skips.
+#[inline(always)]
+fn is_space(b: u8) -> bool {
+    matches!(
+        b,
+        b' ' | b'\t' | b'\n' | b'\r' | b';' | b'\x08' | b'\x0b' | b'\x0c'
+    )
+}
+
 /// Scan a [Read] implementation for text [Token]s
 ///
 /// Example of computing the max nesting depth using a [TokenReader].
@@ -330,7 +341,7 @@ impl<'a> TokenReader<'a> {
                 }
 
                 match *ptr {
-                    b' ' | b'\t' | b'\n' | b'\r' | b';' => ptr = ptr.add(1),
+                    c if is_space(c) => ptr = ptr.add(1),
                     b'#' => {
                         let start_ptr = ptr;
                         loop {
@@ -827,9 +838,7 @@ impl<'a> TokenReader<'a> {
                             self.advance_to(window_start, ptr.add(1));
                             return self.skip_container();
                         }
-                        b' ' | b'\t' | b'\n' | b'\r' | b';' => {
-                            ptr = ptr.add(1);
-                        }
+                        c if is_space(c) => ptr = ptr.add(1),
                         _ => return Ok(()),
                     }
                 }
@@ -1239,6 +1248,41 @@ mod test {
                 );
             }
         }
+    }
+
+    /// The control characters that separate tokens are skipped wherever the
+    /// window ends. The eight byte scan of the whitespace takes 0x08 and 0x0b
+    /// too.
+    #[rstest]
+    fn test_control_whitespace(
+        #[values(b'\x08', b'\x0b', b'\x0c')] space: u8,
+        #[values(0, 1, 8, 40)] padding: usize,
+    ) {
+        let mut data = vec![b'a', b'=', space, b'b', b' ', b'=', space, space, b'{'];
+        data.extend(std::iter::repeat_n(b' ', padding));
+        let expected = [
+            Token::Unquoted(Scalar::new(b"a")),
+            Token::Operator(Operator::Equal),
+            Token::Unquoted(Scalar::new(b"b")),
+            Token::Operator(Operator::Equal),
+            Token::Open,
+        ];
+
+        for max in 1..=data.len() {
+            let input = ShortReads { data: &data, max };
+            for mut reader in [TokenReader::from_slice(&data), TokenReader::new(input)] {
+                for token in expected {
+                    assert_eq!(reader.read().unwrap(), token);
+                }
+                assert_eq!(reader.next().unwrap(), None);
+            }
+        }
+
+        let data = [b'h', b' ', space, b'{', b'1', b'}', b'c'];
+        let mut reader = TokenReader::from_slice(&data);
+        assert_eq!(reader.read().unwrap(), Token::Unquoted(Scalar::new(b"h")));
+        reader.skip_unquoted_value().unwrap();
+        assert_eq!(reader.read().unwrap(), Token::Unquoted(Scalar::new(b"c")));
     }
 
     #[rstest]
