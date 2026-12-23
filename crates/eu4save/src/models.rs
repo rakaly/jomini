@@ -1246,7 +1246,8 @@ pub struct Leader {
     pub name: String,
     #[serde(alias = "type")]
     pub kind: LeaderKind,
-    #[serde(default)]
+    /// Misspelled in saves before 1.35
+    #[serde(default, alias = "manuever")]
     pub maneuver: u16,
     #[serde(default)]
     pub shock: u16,
