@@ -486,7 +486,7 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
     assert_production_records(save);
 
     let mut sources: HashMap<&str, BTreeMap<&str, f64>> = HashMap::new();
-    for (_, market) in save.market_manager.database.iter_with_id() {
+    for market in save.market_manager.database.values() {
         for good in market.goods {
             for (source, amount) in good.production_supplied {
                 let goods = sources.entry(source.to_str()).or_default();
@@ -547,7 +547,7 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
     let shares: Vec<f64> = save
         .market_manager
         .database
-        .iter_with_id()
+        .iter()
         .filter_map(|(id, market)| {
             let base: f64 = market
                 .goods
@@ -680,7 +680,7 @@ fn assert_diplomacy(save: &Gamestate<'_>) {
 fn assert_trades(save: &Gamestate<'_>) {
     let paths = &save.trade_path_manager.database;
     let mut moved: HashMap<_, f64> = HashMap::new();
-    for trade in save.trade_manager.database.iter() {
+    for trade in save.trade_manager.database.values() {
         let path = paths.get(trade.path.expect("a path")).unwrap();
         let trader = trade.owner.xor(path.country).expect("one country");
         assert_eq!(paths.trader(trade), Some(trader));
@@ -689,7 +689,7 @@ fn assert_trades(save: &Gamestate<'_>) {
         *moved.entry((path.to, trade.which)).or_default() += trade.effect;
     }
     let (mut same, mut all) = (0, 0);
-    for (id, market) in save.market_manager.database.iter_with_id() {
+    for (id, market) in save.market_manager.database.iter() {
         for good in market.goods {
             let supplied = good.supplied.iter().find(|x| x.0.to_str() == "Trade");
             if let Some((_, amount)) = supplied {
@@ -709,7 +709,7 @@ fn assert_trades(save: &Gamestate<'_>) {
 fn assert_wars(save: &Gamestate<'_>) {
     let mut ships = 0.0;
     let mut civil_wars = 0;
-    for (id, war) in save.war_manager.database.iter_with_id() {
+    for (id, war) in save.war_manager.database.iter() {
         let name = war.name.as_ref().expect("a name");
         if name.template.to_str() == "CIVIL_WAR_NAME" {
             civil_wars += 1;

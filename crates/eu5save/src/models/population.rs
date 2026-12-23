@@ -166,7 +166,7 @@ impl<'bump> PopDatabase<'bump> {
         self.ids.is_empty()
     }
 
-    pub fn lookup(&self, id: PopId) -> Option<&Population> {
+    pub fn get(&self, id: PopId) -> Option<&Population> {
         let idx = self.lookup.get(&id)?;
         self.values.get(*idx)?.as_ref()
     }
@@ -188,7 +188,7 @@ mod tests {
         let population =
             PopulationDirectory::deserialize_in_arena(&mut deserializer, &arena).unwrap();
         let satisfaction = |id| {
-            let pop = population.database.lookup(PopId::new(id)).unwrap();
+            let pop = population.database.get(PopId::new(id)).unwrap();
             pop.satisfaction
         };
         assert_eq!(satisfaction(1), 1.0);

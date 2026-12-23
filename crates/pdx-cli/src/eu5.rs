@@ -104,26 +104,26 @@ impl Game for Eu5 {
              \nmax population: {max_population} at {max_location:?}"
         )?;
 
-        let wars = save.war_manager.database.iter().count();
+        let wars = save.war_manager.database.values().count();
         let battles: usize = save
             .war_manager
             .database
-            .iter()
+            .values()
             .map(|w| w.battles.len())
             .sum();
         write!(
             out,
             "\nwars: {wars} battles: {battles} units: {} sub-units: {} loans: {} trades: {}",
-            save.unit_manager.database.iter().count(),
-            save.subunit_manager.database.iter().count(),
-            save.loan_manager.database.iter().count(),
-            save.trade_manager.database.iter().count(),
+            save.unit_manager.database.values().count(),
+            save.subunit_manager.database.values().count(),
+            save.loan_manager.database.values().count(),
+            save.trade_manager.database.values().count(),
         )?;
 
         let highest_market = save
             .market_manager
             .database
-            .iter()
+            .values()
             .max_by(|a, b| a.market_value().total_cmp(&b.market_value()));
         if let Some(market) = highest_market {
             write!(

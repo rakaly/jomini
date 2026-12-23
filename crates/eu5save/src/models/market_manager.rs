@@ -86,15 +86,15 @@ pub struct MarketDatabase<'bump> {
 }
 
 impl MarketDatabase<'_> {
-    pub fn iter(&self) -> impl Iterator<Item = &Market<'_>> {
-        self.values.iter().filter_map(|x| x.as_ref())
+    /// Returns an iterator over all markets in the database and their IDs
+    pub fn iter(&self) -> impl Iterator<Item = (MarketId, &Market<'_>)> {
+        let entries = self.ids.iter().zip(self.values);
+        entries.filter_map(|(id, value)| Some((*id, value.as_ref()?)))
     }
 
-    pub fn iter_with_id(&self) -> impl Iterator<Item = (MarketId, &Market<'_>)> {
-        self.ids
-            .iter()
-            .zip(self.values.iter())
-            .filter_map(|(&id, v)| v.as_ref().map(|m| (id, m)))
+    /// Returns an iterator over all markets in the database
+    pub fn values(&self) -> impl Iterator<Item = &Market<'_>> {
+        self.values.iter().flatten()
     }
 }
 

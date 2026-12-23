@@ -19,9 +19,15 @@ pub struct SubUnitDatabase<'bump> {
 }
 
 impl<'bump> SubUnitDatabase<'bump> {
+    /// Returns an iterator over all units in the database and their IDs
+    pub fn iter(&self) -> impl Iterator<Item = (SubUnitId, &SubUnit<'bump>)> {
+        let entries = self.ids.iter().zip(self.values);
+        entries.filter_map(|(id, value)| Some((*id, value.as_ref()?)))
+    }
+
     /// Returns an iterator over all units in the database
-    pub fn iter(&self) -> impl Iterator<Item = &SubUnit<'bump>> {
-        self.values.iter().filter_map(|x| x.as_ref())
+    pub fn values(&self) -> impl Iterator<Item = &SubUnit<'bump>> {
+        self.values.iter().flatten()
     }
 }
 
@@ -155,7 +161,7 @@ mod tests {
             &allocator,
         )
         .unwrap();
-        let unit = manager.database.iter().next().unwrap();
+        let unit = manager.database.values().next().unwrap();
         assert_eq!(unit.morale, 0.0);
         assert_eq!(unit.strength, 0.098);
         assert_eq!(unit.home.value(), 10254);
@@ -170,7 +176,7 @@ mod tests {
             &allocator,
         )
         .unwrap();
-        let values: Vec<_> = manager.database.iter().map(|unit| unit.morale).collect();
+        let values: Vec<_> = manager.database.values().map(|unit| unit.morale).collect();
         assert_eq!(values, [3.55509, 0.0]);
     }
 
@@ -189,7 +195,7 @@ mod tests {
             &allocator,
         )
         .unwrap();
-        let units: Vec<_> = manager.database.iter().collect();
+        let units: Vec<_> = manager.database.values().collect();
         assert_eq!(units[0].unit_type.unwrap().to_str(), "a_footmen");
         assert!(units[0].levies.is_empty());
         assert_eq!(units[0].mercenary, None);

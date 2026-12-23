@@ -12,7 +12,7 @@ pub struct CultureManager<'bump> {
 }
 
 impl<'bump> CultureManager<'bump> {
-    pub fn lookup(&self, id: CultureId) -> Option<&Culture<'bump>> {
+    pub fn get(&self, id: CultureId) -> Option<&Culture<'bump>> {
         if let Some(x) = self.database.ids.get(id.value() as usize)
             && *x == id
         {
@@ -34,7 +34,13 @@ pub struct CultureDatabase<'bump> {
 }
 
 impl<'bump> CultureDatabase<'bump> {
-    pub fn iter(&self) -> impl Iterator<Item = &Culture<'bump>> {
+    /// Returns an iterator over all cultures in the database and their IDs
+    pub fn iter(&self) -> impl Iterator<Item = (CultureId, &Culture<'bump>)> {
+        self.ids.iter().copied().zip(self.values)
+    }
+
+    /// Returns an iterator over all cultures in the database
+    pub fn values(&self) -> impl Iterator<Item = &Culture<'bump>> {
         self.values.iter()
     }
 }
@@ -245,19 +251,15 @@ mod tests {
         let manager = CultureManager::deserialize_in_arena(&deserializer, &allocator)
             .expect("culture manager deserializes");
 
-        let cultures: Vec<_> = manager.database.iter().collect();
+        let cultures: Vec<_> = manager.database.values().collect();
         assert_eq!(cultures.len(), 2);
 
-        let dakelh = manager
-            .lookup(CultureId::new(0))
-            .expect("culture id 0 exists");
+        let dakelh = manager.get(CultureId::new(0)).expect("culture id 0 exists");
         assert_eq!(dakelh.name.key().to_str(), "dakelh_culture");
         assert_eq!(dakelh.size, 3.392);
         assert_eq!(dakelh.color.0, [68, 252, 27]);
 
-        let wetsuweten = manager
-            .lookup(CultureId::new(1))
-            .expect("culture id 1 exists");
+        let wetsuweten = manager.get(CultureId::new(1)).expect("culture id 1 exists");
         assert_eq!(wetsuweten.name.key().to_str(), "wetsuweten_culture");
         assert_eq!(wetsuweten.size, 1.431);
         assert_eq!(wetsuweten.color.0, [105, 220, 125]);
@@ -297,7 +299,7 @@ mod tests {
             .expect("culture manager deserializes");
 
         let culture = manager
-            .lookup(CultureId::new(2085))
+            .get(CultureId::new(2085))
             .expect("culture id 2085 exists");
 
         let CultureName::Object(ref name_obj) = culture.name else {

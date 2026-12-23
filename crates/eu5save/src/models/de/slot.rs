@@ -21,12 +21,14 @@ impl<Id, T> Default for SlotDatabase<'_, Id, T> {
 }
 
 impl<Id: Copy, T> SlotDatabase<'_, Id, T> {
-    pub fn iter(&self) -> impl Iterator<Item = &T> {
-        self.entries.iter().map(|(_, value)| value)
+    /// Returns an iterator over all entries in the database and their IDs
+    pub fn iter(&self) -> impl Iterator<Item = (Id, &T)> {
+        self.entries.iter().map(|(id, value)| (*id, value))
     }
 
-    pub fn iter_with_id(&self) -> impl Iterator<Item = (Id, &T)> {
-        self.entries.iter().map(|(id, value)| (*id, value))
+    /// Returns an iterator over all entries in the database
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.entries.iter().map(|(_, value)| value)
     }
 }
 
@@ -102,6 +104,17 @@ mod tests {
             for id in [2, 3, 4, 6, 33554436, 16777221] {
                 assert_eq!(get(id), None, "{id}");
             }
+            let entries: Vec<_> = database
+                .iter()
+                .map(|(id, value)| (id.value(), value.to_str()))
+                .collect();
+            assert_eq!(entries, [(0, "a"), (1, "b"), (16777220, "e"), (5, "f")]);
+            assert!(
+                database
+                    .values()
+                    .map(|x| x.to_str())
+                    .eq(["a", "b", "e", "f"])
+            );
         }
     }
 }

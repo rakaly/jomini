@@ -258,7 +258,7 @@ impl<'bump> Gamestate<'bump> {
             .filter_map(|pop_id| {
                 self.population
                     .database
-                    .lookup(*pop_id)
+                    .get(*pop_id)
                     .map(|pop| (pop.size * 1000.0).floor())
             })
             .sum()
