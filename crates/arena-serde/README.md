@@ -79,6 +79,17 @@ impl<'bump> ArenaDeserialize<'bump> for Color {
 }
 ```
 
+The first lifetime parameter of a type is the arena lifetime, whatever its name. The derive does not add bounds to type parameters, so declare the ones that the fields need:
+
+```rust
+use arena_serde::ArenaDeserialize;
+
+#[derive(ArenaDeserialize)]
+struct Page<'bump, T: ArenaDeserialize<'bump>> {
+    items: &'bump [T],
+}
+```
+
 Field attributes:
 
 - `#[arena(alias = "name")]`: accept another key for the field.
