@@ -1,6 +1,9 @@
 use crate::{
     Eu5Date,
-    models::{BStr, CountryId, CountryName, LocationId, SlotDatabase, de::deserialize_pairs},
+    models::{
+        BStr, CountryId, CountryName, LocationId, SlotDatabase,
+        de::{StringOr, deserialize_pairs},
+    },
 };
 use arena_serde::ArenaDeserialize;
 use serde::{Deserialize, de};
@@ -123,41 +126,23 @@ impl<'bump> ArenaDeserialize<'bump> for WarName<'bump> {
             second: Option<CountryName<'bump>>,
         }
 
-        struct WarNameVisitor<'bump>(&'bump arena_serde::Arena);
-
-        impl<'de, 'bump> de::Visitor<'de> for WarNameVisitor<'bump> {
-            type Value = WarName<'bump>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a war name")
-            }
-
-            // Scripted wars at the start of a campaign have only a key.
-            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(WarName {
-                    template: BStr::new(self.0.alloc_slice_copy(v.as_bytes())),
+        // Scripted wars at the start of a campaign have only a key.
+        Ok(
+            match StringOr::<WarNameRaw>::deserialize_in_arena(deserializer, allocator)? {
+                StringOr::String(template) => WarName {
+                    template,
                     ordinal: None,
                     first: None,
                     second: None,
-                })
-            }
-
-            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-            where
-                A: de::MapAccess<'de>,
-            {
-                let deserializer = de::value::MapAccessDeserializer::new(map);
-                let raw = WarNameRaw::deserialize_in_arena(deserializer, self.0)?;
-                Ok(WarName {
+                },
+                StringOr::Block(raw) => WarName {
                     template: raw.name,
                     ordinal: raw.ordinal,
                     first: raw.bases.first.or(raw.first),
                     second: raw.bases.second.or(raw.second),
-                })
-            }
-        }
-
-        deserializer.deserialize_map(WarNameVisitor(allocator))
+                },
+            },
+        )
     }
 }
 

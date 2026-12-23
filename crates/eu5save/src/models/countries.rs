@@ -4,12 +4,12 @@ use crate::models::ReligionId;
 use crate::models::bstr::BStr;
 use crate::models::{
     CharacterId, Color, LocationId,
-    de::{Maybe, deserialize_pairs_opt},
+    de::{Maybe, StringOr, deserialize_pairs_opt},
 };
 use arena_serde::{ArenaDeserialize, ArenaSeed};
 use serde::{
     Deserialize, Deserializer,
-    de::{self, DeserializeSeed, value::MapAccessDeserializer},
+    de::{DeserializeSeed, value::MapAccessDeserializer},
 };
 use std::ops::IndexMut;
 use std::{collections::HashMap, fmt, num::NonZeroU32, ops::Index};
@@ -553,52 +553,37 @@ impl<'bump> ArenaDeserialize<'bump> for CountryNameOverride<'bump> {
             variables: &'bump [VariableBlock<'bump>],
         }
 
-        // A value is a string or a block with a `key`, just as an override is.
         #[derive(Debug, ArenaDeserialize)]
         struct VariableBlock<'bump> {
             key: BStr<'bump>,
-            value: Option<CountryNameOverride<'bump>>,
+            value: Option<StringOr<'bump, ValueBlock<'bump>>>,
         }
 
-        struct OverrideVisitor<'bump>(&'bump arena_serde::Arena);
-
-        impl<'de, 'bump> de::Visitor<'de> for OverrideVisitor<'bump> {
-            type Value = CountryNameOverride<'bump>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a string or a block with a key")
-            }
-
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-                self.visit_bytes(v.as_bytes())
-            }
-
-            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
-                Ok(CountryNameOverride {
-                    key: BStr::new(self.0.alloc_slice_copy(v)),
-                    variables: &[],
-                })
-            }
-
-            fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                let block =
-                    OverrideBlock::deserialize_in_arena(MapAccessDeserializer::new(map), self.0)?;
-                let variables = block.variables.iter().filter_map(|x| {
-                    Some(CountryNameVariable {
-                        key: x.key,
-                        value: x.value.as_ref()?.key,
-                    })
-                });
-                Ok(CountryNameOverride {
-                    key: block.key,
-                    variables: bumpalo::collections::Vec::from_iter_in(variables, self.0)
-                        .into_bump_slice(),
-                })
-            }
+        #[derive(Debug, ArenaDeserialize)]
+        struct ValueBlock<'bump> {
+            key: BStr<'bump>,
         }
 
-        // Binary saves give a block to `visit_map` only when asked for a map.
-        deserializer.deserialize_map(OverrideVisitor(allocator))
+        let block = match StringOr::<OverrideBlock>::deserialize_in_arena(deserializer, allocator)?
+        {
+            StringOr::String(key) => OverrideBlock {
+                key,
+                variables: &[],
+            },
+            StringOr::Block(block) => block,
+        };
+        let variables = block.variables.iter().filter_map(|x| {
+            let value = match x.value.as_ref()? {
+                StringOr::String(key) => *key,
+                StringOr::Block(block) => block.key,
+            };
+            Some(CountryNameVariable { key: x.key, value })
+        });
+        Ok(CountryNameOverride {
+            key: block.key,
+            variables: bumpalo::collections::Vec::from_iter_in(variables, allocator)
+                .into_bump_slice(),
+        })
     }
 }
 
