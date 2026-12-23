@@ -28,6 +28,7 @@ pub use character_db::*;
 pub use color::Color;
 pub use countries::*;
 pub use culture_manager::*;
+pub use de::SlotDatabase;
 pub use diplomacy_manager::*;
 pub use estate_manager::*;
 pub use great_power_manager::*;

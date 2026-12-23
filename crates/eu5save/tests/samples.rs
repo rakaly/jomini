@@ -342,8 +342,8 @@ fn can_deserialize_gamestate(
 }
 
 fn assert_milan_1_4_buildings(save: &Gamestate<'_>) {
-    let buildings = &save.building_manager.database;
-    assert_eq!(buildings.iter().count(), 127916);
+    let buildings = save.building_manager.database;
+    assert_eq!(buildings.len(), 127916);
     assert_eq!(
         buildings
             .iter()

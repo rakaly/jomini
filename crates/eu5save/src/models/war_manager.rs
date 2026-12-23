@@ -1,41 +1,17 @@
 use crate::{
     Eu5Date,
-    models::{
-        BStr, CountryId, CountryName, LocationId,
-        de::{Maybe, deserialize_pairs},
-    },
+    models::{BStr, CountryId, CountryName, LocationId, SlotDatabase, de::deserialize_pairs},
 };
-use arena_serde::{ArenaDeserialize, ArenaSeed};
+use arena_serde::ArenaDeserialize;
 use serde::{Deserialize, de};
 use std::fmt;
 
 #[derive(Debug, PartialEq, ArenaDeserialize)]
 pub struct WarManager<'bump> {
-    #[arena(deserialize_with = "deserialize_wars")]
     pub database: WarDatabase<'bump>,
 }
 
-impl<'bump> WarManager<'bump> {}
-
-#[derive(Debug, PartialEq)]
-pub struct WarDatabase<'bump> {
-    ids: &'bump [WarId],
-    values: &'bump [Option<War<'bump>>],
-}
-
-impl<'bump> WarDatabase<'bump> {
-    /// Returns an iterator over all wars in the database
-    pub fn iter(&self) -> impl Iterator<Item = &War<'bump>> {
-        self.values.iter().filter_map(|x| x.as_ref())
-    }
-
-    pub fn iter_with_id(&self) -> impl Iterator<Item = (WarId, &War<'bump>)> {
-        self.ids
-            .iter()
-            .zip(self.values)
-            .filter_map(|(&id, war)| Some((id, war.as_ref()?)))
-    }
-}
+pub type WarDatabase<'bump> = SlotDatabase<'bump, WarId, War<'bump>>;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Default, ArenaDeserialize,
@@ -52,6 +28,12 @@ impl WarId {
     #[inline]
     pub fn value(self) -> u32 {
         self.0
+    }
+}
+
+impl From<WarId> for u32 {
+    fn from(id: WarId) -> Self {
+        id.0
     }
 }
 
@@ -474,46 +456,6 @@ where
 
     let raw = Losses::deserialize_in_arena(deserializer, allocator)?;
     Ok(raw.losses.map(|x| x.0))
-}
-
-#[inline]
-fn deserialize_wars<'de, 'bump, D>(
-    deserializer: D,
-    allocator: &'bump arena_serde::Arena,
-) -> Result<WarDatabase<'bump>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct WarVisitor<'bump>(&'bump arena_serde::Arena);
-
-    impl<'de, 'bump> de::Visitor<'de> for WarVisitor<'bump> {
-        type Value = WarDatabase<'bump>;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a map containing war entries")
-        }
-
-        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-        where
-            A: de::MapAccess<'de>,
-        {
-            let mut war_ids = bumpalo::collections::Vec::with_capacity_in(128, self.0);
-            let mut war_values = bumpalo::collections::Vec::with_capacity_in(128, self.0);
-            while let Some((key, value)) = map.next_entry_seed(
-                ArenaSeed::new(self.0),
-                ArenaSeed::<Maybe<War<'bump>>>::new(self.0),
-            )? {
-                war_ids.push(key);
-                war_values.push(value.into_value());
-            }
-
-            let ids = war_ids.into_bump_slice();
-            let values = war_values.into_bump_slice();
-            Ok(WarDatabase { ids, values })
-        }
-    }
-
-    deserializer.deserialize_map(WarVisitor(allocator))
 }
 
 #[cfg(test)]

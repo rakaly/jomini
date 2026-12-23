@@ -1,7 +1,4 @@
-use crate::models::{
-    CountryId, GoodName, MarketId,
-    de::{Maybe, slot_position},
-};
+use crate::models::{CountryId, GoodName, MarketId, SlotDatabase, de::Maybe};
 use arena_serde::{ArenaDeserialize, ArenaSeed};
 use serde::{Deserialize, de};
 use std::fmt;
@@ -75,21 +72,13 @@ pub struct TradeEntry<'bump> {
 /// The ways between two markets that trades take.
 #[derive(Debug, Default, PartialEq, ArenaDeserialize)]
 pub struct TradePathManager<'bump> {
-    #[arena(default, deserialize_with = "deserialize_trade_paths")]
+    #[arena(default)]
     pub database: TradePathDatabase<'bump>,
 }
 
-#[derive(Debug, Default, PartialEq)]
-pub struct TradePathDatabase<'bump> {
-    ids: &'bump [TradePathId],
-    values: &'bump [Option<TradePath>],
-}
+pub type TradePathDatabase<'bump> = SlotDatabase<'bump, TradePathId, TradePath>;
 
 impl TradePathDatabase<'_> {
-    pub fn get(&self, id: TradePathId) -> Option<&TradePath> {
-        self.values[slot_position(self.ids, id, id.value())?].as_ref()
-    }
-
     /// The country that trades, in a save of any version.
     pub fn trader(&self, trade: &TradeEntry) -> Option<CountryId> {
         trade.owner.or_else(|| self.get(trade.path?)?.country)
@@ -114,6 +103,12 @@ impl TradePathId {
     }
 }
 
+impl From<TradePathId> for u32 {
+    fn from(id: TradePathId) -> Self {
+        id.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, ArenaDeserialize)]
 pub struct TradePath {
     /// The market that the goods leave. They are bought at its price.
@@ -124,46 +119,6 @@ pub struct TradePath {
     /// countries share a path and [`TradeEntry::owner`] has the country. See
     /// [`TradePathDatabase::trader`].
     pub country: Option<CountryId>,
-}
-
-fn deserialize_trade_paths<'de, 'bump, D>(
-    deserializer: D,
-    allocator: &'bump arena_serde::Arena,
-) -> Result<TradePathDatabase<'bump>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct TradePathVisitor<'bump>(&'bump arena_serde::Arena);
-
-    impl<'de, 'bump> de::Visitor<'de> for TradePathVisitor<'bump> {
-        type Value = TradePathDatabase<'bump>;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a map containing trade paths")
-        }
-
-        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-        where
-            A: de::MapAccess<'de>,
-        {
-            let mut ids = bumpalo::collections::Vec::with_capacity_in(4096, self.0);
-            let mut values = bumpalo::collections::Vec::with_capacity_in(4096, self.0);
-            while let Some((key, value)) = map.next_entry_seed(
-                ArenaSeed::new(self.0),
-                ArenaSeed::<Maybe<TradePath>>::new(self.0),
-            )? {
-                ids.push(key);
-                values.push(value.into_value());
-            }
-
-            Ok(TradePathDatabase {
-                ids: ids.into_bump_slice(),
-                values: values.into_bump_slice(),
-            })
-        }
-    }
-
-    deserializer.deserialize_map(TradePathVisitor(allocator))
 }
 
 #[inline]

@@ -1,44 +1,13 @@
 use std::fmt;
 
-use crate::models::{CountryId, LocationId, bstr::BStr, de::Maybe};
+use crate::models::{CountryId, LocationId, bstr::BStr, de::deserialize_entries};
 use arena_serde::{ArenaDeserialize, ArenaSeed};
 use serde::{Deserialize, de};
 
 #[derive(Debug, PartialEq, ArenaDeserialize)]
 pub struct BuildingManager<'bump> {
-    #[arena(deserialize_with = "deserialize_buildings")]
-    pub database: BuildingDatabase<'bump>,
-}
-
-#[derive(Debug, PartialEq)]
-pub struct BuildingDatabase<'bump> {
-    ids: &'bump [BuildingId],
-    values: &'bump [Option<Building<'bump>>],
-}
-
-impl<'bump> BuildingDatabase<'bump> {
-    /// Returns an iterator over all buildings in the database
-    pub fn iter(&self) -> impl Iterator<Item = &Building<'bump>> {
-        self.values.iter().filter_map(|x| x.as_ref())
-    }
-}
-
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Default, ArenaDeserialize,
-)]
-#[serde(transparent)]
-pub struct BuildingId(u32);
-
-impl BuildingId {
-    #[inline]
-    pub fn new(id: u32) -> Self {
-        BuildingId(id)
-    }
-
-    #[inline]
-    pub fn value(self) -> u32 {
-        self.0
-    }
+    #[arena(deserialize_with = "deserialize_entries")]
+    pub database: &'bump [Building<'bump>],
 }
 
 #[derive(Debug, PartialEq)]
@@ -253,50 +222,6 @@ impl<'de> Deserialize<'de> for IsBlock {
     }
 }
 
-#[inline]
-fn deserialize_buildings<'de, 'bump, D>(
-    deserializer: D,
-    allocator: &'bump arena_serde::Arena,
-) -> Result<BuildingDatabase<'bump>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct BuildingsVisitor<'bump>(&'bump arena_serde::Arena);
-
-    impl<'de, 'bump> de::Visitor<'de> for BuildingsVisitor<'bump> {
-        type Value = BuildingDatabase<'bump>;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a map containing building entries")
-        }
-
-        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-        where
-            A: de::MapAccess<'de>,
-        {
-            // Late saves have more than 100,000 buildings. Collect them outside
-            // of the arena, which keeps every buffer that a growing vector
-            // leaves behind.
-            let mut building_ids = Vec::with_capacity(65536);
-            let mut building_values = Vec::with_capacity(65536);
-            while let Some((key, value)) = map.next_entry_seed(
-                ArenaSeed::new(self.0),
-                ArenaSeed::<Maybe<Building<'bump>>>::new(self.0),
-            )? {
-                building_ids.push(key);
-                building_values.push(value.into_value());
-            }
-
-            let ids = self.0.alloc_slice_fill_iter(building_ids);
-            let values = self.0.alloc_slice_fill_iter(building_values);
-
-            Ok(BuildingDatabase { ids, values })
-        }
-    }
-
-    deserializer.deserialize_map(BuildingsVisitor(allocator))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,17 +239,9 @@ mod tests {
         let data = include_bytes!("../../tests/fixtures/buildings-1.4.txt");
         let deserializer = TextTapeDeserializer::from_utf8_slice(data).unwrap();
         let manager = BuildingManager::deserialize_in_arena(&deserializer, &arena).unwrap();
-        assert_eq!(
-            manager.database.ids,
-            [
-                BuildingId::new(0),
-                BuildingId::new(199),
-                BuildingId::new(16777932)
-            ]
-        );
-        let buildings: Vec<_> = manager.database.iter().collect();
+        let buildings = manager.database;
         assert_eq!(buildings.len(), 3);
-        let brewery = buildings[0];
+        let brewery = &buildings[0];
         assert_eq!(brewery.kind.to_str(), "brewery");
         assert_eq!(brewery.level, 5.0);
         assert_eq!(brewery.employed, 0.5);
@@ -336,7 +253,7 @@ mod tests {
             brewery.production_methods,
             [BStr::new(b"millet_brewery_maintenance")]
         );
-        let jewelry = buildings[1];
+        let jewelry = &buildings[1];
         assert_eq!(jewelry.kind.to_str(), "jewelry_guild");
         assert_eq!(jewelry.level, 1.0);
         assert_eq!(jewelry.employed, 0.0);
@@ -346,7 +263,7 @@ mod tests {
             jewelry.production_methods,
             [BStr::new(b"silver_base"), BStr::new(b"gems_enhancement")]
         );
-        let barracks = buildings[2];
+        let barracks = &buildings[2];
         assert_eq!(barracks.kind.to_str(), "barracks");
         assert_eq!(barracks.level, 0.0);
         assert_eq!(barracks.employed, 0.0);
@@ -393,9 +310,7 @@ mod tests {
         )
         .unwrap();
         let manager = BuildingManager::deserialize_in_arena(&deserializer, &arena).unwrap();
-        assert_eq!(manager.database.iter().count(), 1);
-        assert_eq!(manager.database.values[0], None);
-        assert_eq!(manager.database.values[2], None);
+        assert_eq!(manager.database.len(), 1);
     }
 
     #[rstest]

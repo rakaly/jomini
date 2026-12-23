@@ -51,16 +51,13 @@ where
     })
 }
 
-type Pairs<'bump, K, V> = &'bump [(K, V)];
-
-/// Deserializes a map, `{ a=1 b=2 }`, to a slice of pairs.
-///
-/// The slice has no spare capacity, as the pairs are collected outside of the
-/// arena first. This is for small maps that a save has many of.
-pub fn deserialize_pairs<'bump, 'de, D, K, V>(
+/// Collects a map, `{ a=1 b=2 }`, outside of the arena, which keeps every
+/// buffer that a growing vector leaves behind. The keys and values themselves
+/// are in the arena.
+pub fn collect_pairs<'bump, 'de, D, K, V>(
     deserializer: D,
     allocator: &'bump arena_serde::Arena,
-) -> Result<Pairs<'bump, K, V>, D::Error>
+) -> Result<Vec<(K, V)>, D::Error>
 where
     D: Deserializer<'de>,
     K: ArenaDeserialize<'bump> + 'bump,
@@ -76,7 +73,7 @@ where
         K: ArenaDeserialize<'bump> + 'bump,
         V: ArenaDeserialize<'bump> + 'bump,
     {
-        type Value = Pairs<'bump, K, V>;
+        type Value = Vec<(K, V)>;
 
         fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
             formatter.write_str("a map containing key value tuples")
@@ -93,7 +90,7 @@ where
             )? {
                 pairs.push(pair);
             }
-            Ok(self.allocator.alloc_slice_fill_iter(pairs))
+            Ok(pairs)
         }
     }
 
@@ -101,6 +98,22 @@ where
         allocator,
         marker: PhantomData,
     })
+}
+
+type Pairs<'bump, K, V> = &'bump [(K, V)];
+
+/// Deserializes a map, `{ a=1 b=2 }`, to a slice of pairs.
+pub fn deserialize_pairs<'bump, 'de, D, K, V>(
+    deserializer: D,
+    allocator: &'bump arena_serde::Arena,
+) -> Result<Pairs<'bump, K, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    K: ArenaDeserialize<'bump> + 'bump,
+    V: ArenaDeserialize<'bump> + 'bump,
+{
+    let pairs = collect_pairs(deserializer, allocator)?;
+    Ok(allocator.alloc_slice_fill_iter(pairs))
 }
 
 /// [`deserialize_pairs`] for a field that a save may omit.

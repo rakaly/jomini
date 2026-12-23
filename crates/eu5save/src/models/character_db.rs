@@ -1,40 +1,18 @@
 use crate::{
     Eu5Date,
-    models::{
-        CountryId, LocationId,
-        bstr::BStr,
-        de::{Maybe, slot_position},
-    },
+    models::{CountryId, LocationId, SlotDatabase, bstr::BStr},
 };
-use arena_serde::{ArenaDeserialize, ArenaSeed};
+use arena_serde::ArenaDeserialize;
 use serde::de::value::MapAccessDeserializer;
 use serde::{Deserialize, Deserializer, de};
 use std::fmt;
 
 #[derive(Debug, PartialEq, ArenaDeserialize)]
 pub struct CharacterDb<'bump> {
-    #[arena(deserialize_with = "deserialize_characters")]
     pub database: CharacterDatabase<'bump>,
 }
 
-impl<'bump> CharacterDb<'bump> {}
-
-#[derive(Debug, PartialEq)]
-pub struct CharacterDatabase<'bump> {
-    ids: &'bump [CharacterId],
-    values: &'bump [Option<Character<'bump>>],
-}
-
-impl<'bump> CharacterDatabase<'bump> {
-    /// Returns an iterator over all characters in the database
-    pub fn iter(&self) -> impl Iterator<Item = &Character<'bump>> {
-        self.values.iter().filter_map(|x| x.as_ref())
-    }
-
-    pub fn get(&self, id: CharacterId) -> Option<&Character<'bump>> {
-        self.values[slot_position(self.ids, id, id.value())?].as_ref()
-    }
-}
+pub type CharacterDatabase<'bump> = SlotDatabase<'bump, CharacterId, Character<'bump>>;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Default, ArenaDeserialize,
@@ -51,6 +29,12 @@ impl CharacterId {
     #[inline]
     pub fn value(self) -> u32 {
         self.0
+    }
+}
+
+impl From<CharacterId> for u32 {
+    fn from(id: CharacterId) -> Self {
+        id.0
     }
 }
 
@@ -149,46 +133,6 @@ where
     }
 
     deserializer.deserialize_map(FirstNameVisitor(alloc))
-}
-
-#[inline]
-fn deserialize_characters<'de, 'bump, D>(
-    deserializer: D,
-    allocator: &'bump arena_serde::Arena,
-) -> Result<CharacterDatabase<'bump>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct CharacterVisitor<'bump>(&'bump arena_serde::Arena);
-
-    impl<'de, 'bump> de::Visitor<'de> for CharacterVisitor<'bump> {
-        type Value = CharacterDatabase<'bump>;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            formatter.write_str("a map containing character entries")
-        }
-
-        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-        where
-            A: de::MapAccess<'de>,
-        {
-            let mut character_ids = bumpalo::collections::Vec::with_capacity_in(65536, self.0);
-            let mut character_values = bumpalo::collections::Vec::with_capacity_in(65536, self.0);
-            while let Some((key, value)) = map.next_entry_seed(
-                ArenaSeed::new(self.0),
-                ArenaSeed::<Maybe<Character<'bump>>>::new(self.0),
-            )? {
-                character_ids.push(key);
-                character_values.push(value.into_value());
-            }
-
-            let ids = character_ids.into_bump_slice();
-            let values = character_values.into_bump_slice();
-            Ok(CharacterDatabase { ids, values })
-        }
-    }
-
-    deserializer.deserialize_map(CharacterVisitor(allocator))
 }
 
 #[cfg(test)]
