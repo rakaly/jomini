@@ -561,7 +561,7 @@ fn assert_milan_1_4_production(save: &Gamestate<'_>) {
                 base == 0.0 || peasants > 0.0,
                 "market {id:?} has no peasants"
             );
-            (base > 1.0).then(|| base / peasants)
+            (base > 1.0).then_some(base / peasants)
         })
         .collect();
     assert!(shares.len() > 10, "markets make subsistence goods");
