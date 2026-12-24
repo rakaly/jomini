@@ -878,6 +878,118 @@ impl<'bump> ArenaDeserialize<'bump> for CountryName<'bump> {
     }
 }
 
+#[derive(Debug)]
+pub struct CountriesIter<'a> {
+    index: usize,
+    countries: &'a Countries<'a>,
+}
+
+impl<'a> CountriesIter<'a> {
+    pub fn new(countries: &'a Countries<'a>) -> Self {
+        CountriesIter {
+            index: 0,
+            countries,
+        }
+    }
+}
+
+impl<'a> Iterator for CountriesIter<'a> {
+    type Item = CountryEntry<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.index < self.countries.ids.data.len() {
+            let result = CountryEntry {
+                idx: CountryIdx::from_index(self.index),
+                countries: self.countries,
+            };
+            self.index += 1;
+            Some(result)
+        } else {
+            None
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.countries.ids.data.len() - self.index;
+        (len, Some(len))
+    }
+}
+
+#[derive(Debug)]
+pub struct CountryEntry<'a> {
+    idx: CountryIdx,
+    countries: &'a Countries<'a>,
+}
+
+impl<'a> CountryEntry<'a> {
+    #[inline]
+    pub fn idx(&self) -> CountryIdx {
+        self.idx
+    }
+
+    #[inline]
+    pub fn id(&self) -> CountryId {
+        self.countries.ids[self.idx]
+    }
+
+    #[inline]
+    pub fn tag(&self) -> CountryTag<'a> {
+        self.countries.tags[self.idx]
+    }
+
+    #[inline]
+    pub fn data(&self) -> Option<&'a Country<'a>> {
+        self.countries.database[self.idx].as_ref()
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct CountryIndexedVec<'bump, T> {
+    data: &'bump [T],
+}
+
+impl<'bump, T> CountryIndexedVec<'bump, T> {
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.data.iter()
+    }
+}
+
+impl<'bump, T> Index<CountryIdx> for CountryIndexedVec<'bump, T> {
+    type Output = T;
+
+    #[inline]
+    fn index(&self, index: CountryIdx) -> &Self::Output {
+        &self.data[index.index()]
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct CountryIndexedVecOwned<T> {
+    data: Box<[T]>,
+}
+
+impl<T> CountryIndexedVecOwned<T> {
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.data.iter()
+    }
+}
+
+impl<T> Index<CountryIdx> for CountryIndexedVecOwned<T> {
+    type Output = T;
+
+    #[inline]
+    fn index(&self, index: CountryIdx) -> &Self::Output {
+        &self.data[index.index()]
+    }
+}
+
+impl<T> IndexMut<CountryIdx> for CountryIndexedVecOwned<T> {
+    #[inline]
+    fn index_mut(&mut self, index: CountryIdx) -> &mut Self::Output {
+        &mut self.data[index.index()]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1239,117 +1351,5 @@ mod tests {
             "CIVILWAR_FACTION_clergy_estate_NAME"
         );
         assert_eq!(obj.bases.base.unwrap().to_str(), "ASK");
-    }
-}
-
-#[derive(Debug)]
-pub struct CountriesIter<'a> {
-    index: usize,
-    countries: &'a Countries<'a>,
-}
-
-impl<'a> CountriesIter<'a> {
-    pub fn new(countries: &'a Countries<'a>) -> Self {
-        CountriesIter {
-            index: 0,
-            countries,
-        }
-    }
-}
-
-impl<'a> Iterator for CountriesIter<'a> {
-    type Item = CountryEntry<'a>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.index < self.countries.ids.data.len() {
-            let result = CountryEntry {
-                idx: CountryIdx::from_index(self.index),
-                countries: self.countries,
-            };
-            self.index += 1;
-            Some(result)
-        } else {
-            None
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let len = self.countries.ids.data.len() - self.index;
-        (len, Some(len))
-    }
-}
-
-#[derive(Debug)]
-pub struct CountryEntry<'a> {
-    idx: CountryIdx,
-    countries: &'a Countries<'a>,
-}
-
-impl<'a> CountryEntry<'a> {
-    #[inline]
-    pub fn idx(&self) -> CountryIdx {
-        self.idx
-    }
-
-    #[inline]
-    pub fn id(&self) -> CountryId {
-        self.countries.ids[self.idx]
-    }
-
-    #[inline]
-    pub fn tag(&self) -> CountryTag<'a> {
-        self.countries.tags[self.idx]
-    }
-
-    #[inline]
-    pub fn data(&self) -> Option<&'a Country<'a>> {
-        self.countries.database[self.idx].as_ref()
-    }
-}
-
-#[derive(Debug, PartialEq)]
-pub struct CountryIndexedVec<'bump, T> {
-    data: &'bump [T],
-}
-
-impl<'bump, T> CountryIndexedVec<'bump, T> {
-    pub fn iter(&self) -> std::slice::Iter<'_, T> {
-        self.data.iter()
-    }
-}
-
-impl<'bump, T> Index<CountryIdx> for CountryIndexedVec<'bump, T> {
-    type Output = T;
-
-    #[inline]
-    fn index(&self, index: CountryIdx) -> &Self::Output {
-        &self.data[index.index()]
-    }
-}
-
-#[derive(Debug, PartialEq)]
-pub struct CountryIndexedVecOwned<T> {
-    data: Box<[T]>,
-}
-
-impl<T> CountryIndexedVecOwned<T> {
-    pub fn iter(&self) -> std::slice::Iter<'_, T> {
-        self.data.iter()
-    }
-}
-
-impl<T> Index<CountryIdx> for CountryIndexedVecOwned<T> {
-    type Output = T;
-
-    #[inline]
-    fn index(&self, index: CountryIdx) -> &Self::Output {
-        &self.data[index.index()]
-    }
-}
-
-impl<T> IndexMut<CountryIdx> for CountryIndexedVecOwned<T> {
-    #[inline]
-    fn index_mut(&mut self, index: CountryIdx) -> &mut Self::Output {
-        &mut self.data[index.index()]
     }
 }
