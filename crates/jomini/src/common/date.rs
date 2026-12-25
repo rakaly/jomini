@@ -21,6 +21,9 @@ impl std::fmt::Display for DateError {
     }
 }
 
+/// Hours in a year of the binary format, which has no leap days
+const HOURS_PER_YEAR: i32 = 365 * 24;
+
 const DAYS_PER_MONTH: [u8; 13] = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /// Common set of methods between all the date components
@@ -766,13 +769,15 @@ impl Date {
     /// [`Date::from_binary`].
     #[inline]
     pub fn from_binary_heuristic(s: i32) -> Option<Self> {
-        ExpandedRawDate::from_binary(s).and_then(|x| {
-            if x.year > -100 {
-                Self::from_expanded(x)
-            } else {
-                None
-            }
-        })
+        // Most integers in a save are too small to be a date, so reject them
+        // before doing the more expensive date math. Later dates are always
+        // larger numbers, so this also rejects every year before -99.
+        const FIRST: i32 = (5000 - 99) * HOURS_PER_YEAR;
+        if s < FIRST {
+            return None;
+        }
+
+        ExpandedRawDate::from_binary(s).and_then(Self::from_expanded)
     }
 
     /// Converts a date into the binary representation
@@ -978,15 +983,14 @@ impl DateHour {
     /// event that has not occurred yet.
     #[inline]
     pub fn from_binary_heuristic(s: i32) -> Option<Self> {
-        Self::from_binary(s).and_then(|x| {
-            let is_min_year = x.year() == 1 || x.year() == -1;
-            let is_min_date = is_min_year && x.month() == 1 && x.day() == 1 && x.hour() == 1;
-            if x.year() < 1800 && !is_min_date {
-                None
-            } else {
-                Some(x)
-            }
-        })
+        // See `Date::from_binary_heuristic`
+        const FIRST: i32 = (5000 + 1800) * HOURS_PER_YEAR;
+        const MIN_DATES: [i32; 2] = [(5000 - 1) * HOURS_PER_YEAR, (5000 + 1) * HOURS_PER_YEAR];
+        if s < FIRST && !MIN_DATES.contains(&s) {
+            return None;
+        }
+
+        Self::from_binary(s)
     }
 
     /// Converts a date into the binary representation
@@ -1606,6 +1610,56 @@ mod tests {
         assert_eq!(Date::from_binary_heuristic(33370842), None);
         assert_eq!(Date::from_binary_heuristic(42267422), None);
         assert_eq!(Date::from_binary_heuristic(693362154), None);
+    }
+
+    /// The heuristics as they were before the comparison of the number.
+    fn heuristics_after_decode(s: i32) -> (Option<Date>, Option<DateHour>) {
+        let date = ExpandedRawDate::from_binary(s).and_then(|x| {
+            if x.year > -100 {
+                Date::from_expanded(x)
+            } else {
+                None
+            }
+        });
+        let date_hour = DateHour::from_binary(s).and_then(|x| {
+            let is_min_year = x.year() == 1 || x.year() == -1;
+            let is_min_date = is_min_year && x.month() == 1 && x.day() == 1 && x.hour() == 1;
+            if x.year() < 1800 && !is_min_date {
+                None
+            } else {
+                Some(x)
+            }
+        });
+        (date, date_hour)
+    }
+
+    fn assert_heuristics(s: i32) {
+        let actual = (
+            Date::from_binary_heuristic(s),
+            DateHour::from_binary_heuristic(s),
+        );
+        assert_eq!(actual, heuristics_after_decode(s), "{s}");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // too slow
+    fn test_heuristics_match_decode() {
+        // Every hour of the years next to a limit, and a sample of the rest
+        for year in [-101, -100, -99, -1, 0, 1, 1799, 1800, 32767, 32768] {
+            let start = (year + 5000) * HOURS_PER_YEAR;
+            (start..start + HOURS_PER_YEAR).for_each(assert_heuristics);
+        }
+        (i32::MIN..=i32::MAX)
+            .step_by(4_801)
+            .for_each(assert_heuristics);
+        assert_heuristics(i32::MAX);
+    }
+
+    /// About a minute with `cargo test --release -- --ignored heuristics`
+    #[test]
+    #[ignore = "looks at every i32"]
+    fn test_heuristics_match_decode_exhaustive() {
+        (i32::MIN..=i32::MAX).for_each(assert_heuristics);
     }
 
     #[test]
