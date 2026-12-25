@@ -405,8 +405,8 @@ where
             }
             Token::F64(value) => {
                 if known_int {
-                    let value = flavor.visit_f64(value);
-                    wtr.write_i64((value * 100_000.0).round() as i64)?;
+                    // An `f64` doesn't hold every raw value
+                    wtr.write_i64(i64::from_le_bytes(value))?;
                 } else if let Some(value) = exact_f64(value) {
                     wtr.write_decimal(value)?;
                 } else {
@@ -546,6 +546,27 @@ mod tests {
         }
         data.extend_from_slice(&LexemeId::CLOSE.0.to_le_bytes());
         data
+    }
+
+    /// The raw values are larger than the integers that an `f64` holds.
+    #[test]
+    fn test_large_int_values() {
+        let resolver = LookupResolver(&["utility"]);
+        for value in [
+            12208881131630597i64,
+            18076908735289755,
+            754033421003670592,
+            -12208881131630597,
+            5,
+            i64::MIN,
+        ] {
+            let mut data = Vec::new();
+            data.extend_from_slice(&lookup(0));
+            data.extend_from_slice(&LexemeId::EQUAL.0.to_le_bytes());
+            data.extend_from_slice(&LexemeId::F64.0.to_le_bytes());
+            data.extend_from_slice(&value.to_le_bytes());
+            assert_eq!(melt_body(&data, &resolver), format!("utility={value}\n"));
+        }
     }
 
     /// Every key stored as a quoted string is quoted, the first key of a
