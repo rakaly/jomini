@@ -769,9 +769,9 @@ impl Date {
     /// [`Date::from_binary`].
     #[inline]
     pub fn from_binary_heuristic(s: i32) -> Option<Self> {
-        // Nearly all numbers in a save are below the first date, so one
-        // comparison saves them the divisions. It is the whole check of the
-        // year, as a number increases with its date.
+        // Most integers in a save are too small to be a date, so reject them
+        // before doing the more expensive date math. Later dates are always
+        // larger numbers, so this also rejects every year before -99.
         const FIRST: i32 = (5000 - 99) * HOURS_PER_YEAR;
         if s < FIRST {
             return None;
