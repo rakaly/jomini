@@ -32,6 +32,23 @@ fn test_parse_ironman() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn test_parse_observer() -> Result<(), Box<dyn Error>> {
+    if TOKENS.is_empty() {
+        return Ok(());
+    }
+
+    let file = utils::request_file("observer-1.15.3.v3");
+    let file = Vic3File::from_file(file)?;
+    let save: Vic3Save = (&file).deserialize(&*TOKENS)?;
+
+    assert_eq!(save.meta_data.version, "1.15.3");
+    assert_eq!(save.previous_played, []);
+    // The country with the most income stands in for the player
+    assert_eq!(save.get_last_played_country().definition, "CHI");
+    Ok(())
+}
+
+#[test]
 fn test_melt_snapshot() -> Result<(), Box<dyn Error>> {
     if TOKENS.is_empty() {
         return Ok(());

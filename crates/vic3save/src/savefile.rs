@@ -148,6 +148,8 @@ pub struct Vic3Save {
     pub counters: Counters,
     pub country_manager: Vic3Manager<Vic3Country>,
     pub building_manager: Vic3Manager<Vic3Building>,
+    /// Absent from the saves of an observed game
+    #[serde(default)]
     pub previous_played: Vec<Player>,
 }
 
