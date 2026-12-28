@@ -1,3 +1,4 @@
+use arena_serde::{Arena, ArenaDeserialize};
 use mathru::algebra::linear::{
     matrix::{General, Solve, Transpose},
     vector::Vector,
@@ -167,6 +168,15 @@ impl<'de> Deserialize<'de> for Vic3GoodValue {
         D: Deserializer<'de>,
     {
         deserializer.deserialize_map(GoodValueVisitor)
+    }
+}
+
+impl<'bump> ArenaDeserialize<'bump> for Vic3GoodValue {
+    fn deserialize_in_arena<'de, D: Deserializer<'de>>(
+        deserializer: D,
+        _: &'bump Arena,
+    ) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
     }
 }
 

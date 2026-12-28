@@ -1,7 +1,8 @@
-//! The countries, states, subjects and players of a save, in an arena.
+//! The countries, states, pops, buildings and wars of a save, in an arena.
 //!
-//! Pops and buildings are not here, so a model takes a few megabytes.
-//! [`savefile`](crate::savefile) has the buildings.
+//! A pop and a building keep only what the figures of a country need. A model
+//! takes 16 MB for an observed game of 1882, and 105 MB for a game that two
+//! people played until 1936, as the country of a player has weekly values.
 //!
 //! ```no_run
 //! use arena_serde::{Arena, ArenaDeserialize};
@@ -31,12 +32,16 @@
 
 mod color;
 mod countries;
+mod economy;
 mod states;
+mod wars;
 
 pub use color::Color;
 pub use countries::*;
+pub use economy::*;
 pub use pdx_save::SlotDatabase;
 pub use states::*;
+pub use wars::*;
 
 use crate::Vic3Date;
 use arena_serde::{Arena, ArenaDeserialize};
@@ -87,6 +92,21 @@ pub struct Gamestate<'bump> {
     pub country_rankings: &'bump [CountryRanking],
     #[arena(deserialize_with = "deserialize_database")]
     pub pacts: SlotDatabase<'bump, PactId, Pact<'bump>>,
+    #[arena(deserialize_with = "deserialize_database")]
+    pub pops: SlotDatabase<'bump, PopId, Pop>,
+    #[arena(alias = "building_manager", deserialize_with = "deserialize_database")]
+    pub buildings: SlotDatabase<'bump, BuildingId, Building<'bump>>,
+    #[arena(alias = "war_manager", deserialize_with = "deserialize_database")]
+    pub wars: SlotDatabase<'bump, WarId, War<'bump>>,
+    #[arena(deserialize_with = "deserialize_database")]
+    pub diplomatic_plays: SlotDatabase<'bump, PlayId, DiplomaticPlay<'bump>>,
+    /// Empty in saves of older versions, such as 1.1, which have armies of another form.
+    #[arena(
+        alias = "new_combat_unit_manager",
+        default,
+        deserialize_with = "deserialize_database"
+    )]
+    pub combat_units: SlotDatabase<'bump, CombatUnitId, CombatUnit>,
     /// Empty in the save of an observed game, and in saves of older versions, such as
     /// 1.1. Two players can share a country.
     #[arena(

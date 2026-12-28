@@ -42,6 +42,10 @@ fn test_parse_ironman() -> Result<(), Box<dyn Error>> {
     let inhabited = states.filter(|x| x.people() > 0);
     let sol: Vec<_> = inhabited.map(|x| x.standard_of_living()).collect();
     assert_eq!(sol, [None; 966]);
+
+    // This version wrote the amount of a good as a bare number
+    let made = save.buildings.values().flat_map(|x| x.output_goods.iter());
+    assert!(made.map(|(_, amount)| amount).sum::<f64>() > 100_000.0);
     Ok(())
 }
 
@@ -192,6 +196,20 @@ fn test_gamestate_is_the_same_from_binary_and_text() -> Result<(), Box<dyn Error
     assert!((12_000_000..18_000_000).contains(&people), "{people}");
     let sol = country.pop_statistics.standard_of_living().unwrap();
     assert!((8.0..15.0).contains(&sol), "{sol}");
+
+    // Most of a family depends on one worker
+    let owner = |id| save.states.get(id).and_then(|x| x.country);
+    let workers: i64 = save
+        .pops
+        .values()
+        .filter(|x| owner(x.location) == Some(player.country))
+        .filter(|x| {
+            x.workplace
+                .is_some_and(|id| save.buildings.get(id).is_some())
+        })
+        .map(|x| x.workforce.0)
+        .sum();
+    assert!((people / 5..people / 3).contains(&workers), "{workers}");
 
     // Every land province in the game's map files is in exactly one state
     let mut provinces: Vec<_> = save
