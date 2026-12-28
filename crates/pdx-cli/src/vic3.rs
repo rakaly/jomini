@@ -8,10 +8,10 @@
 //! ```
 
 use crate::{Game, Result};
-use std::{io::Write, path::Path};
+use std::{collections::BTreeMap, io::Write, path::Path};
 use vic3save::{
     BasicTokenResolver, DeserializeVic3, FailedResolveStrategy, MeltOptions, Vic3File, Vic3Melt,
-    markets::goods_price_based_on_buildings, savefile::Vic3Save, stats::Vic3CountryStatsRateIter,
+    markets::goods_price_based_on_buildings, savefile::Vic3Save,
 };
 
 pub struct Vic3 {
@@ -58,37 +58,42 @@ impl Game for Vic3 {
     }
 }
 
-/// Write one line per date: GDP in millions, GDP growth, GDP per capita,
-/// standard of living, and GDP per capita growth over a year.
+/// Write one line per year: GDP in millions, GDP growth, GDP per capita,
+/// standard of living, and GDP per capita growth since the line before. The save
+/// can lack the population for decades, which leaves the per capita columns `-`.
 fn stats(save: &Vic3Save, out: &mut dyn Write) -> Result<()> {
     let tag = save.get_last_played_country().definition.as_ref();
     let country = save.get_country(tag).ok_or("tag to be found")?;
 
-    let gdp_line = country.gdp.iter();
-    let sol_line = country.avgsoltrend.iter();
-    let pop_line = || country.pop_statistics.trend_population.iter();
-    let gdpc_line = || {
-        pop_line()
-            .zip_aligned(country.gdp.iter())
-            .map(|(date, (pop, gdp))| (date, (gdp / (pop / 100_000.0))))
-    };
-    let gdpc_growth = Vic3CountryStatsRateIter::new(gdpc_line(), 365);
-    for (date, [gdp, gdp_growth, sol, gdpc, gdpc_growth]) in gdp_line
+    let population: BTreeMap<_, _> = country.pop_statistics.trend_population.iter().collect();
+    let column = |x: Option<f64>| x.map_or("-".to_string(), |x| format!("{x:.2}"));
+
+    let mut prev_gdpc = None;
+    for (date, [gdp, gdp_growth, sol, _]) in country
+        .gdp
+        .iter()
         .zip_aligned(country.gdp.gdp_growth())
-        .zip_aligned(sol_line)
-        .zip_aligned(gdpc_line())
-        .zip_aligned(gdpc_growth)
+        .zip_aligned(country.avgsoltrend.iter())
+        .zip_aligned(country.gdp.growth_rate(365))
         .flat()
     {
+        // Population has samples of its own. One from before a gap is too old
+        let gdpc = population
+            .range(..=date)
+            .next_back()
+            .filter(|(sampled, _)| sampled.days_until(&date) <= 63)
+            .map(|(_, pop)| gdp / (pop / 100_000.0));
+        let gdpc_growth = gdpc.zip(prev_gdpc).map(|(new, old)| new / old - 1.0);
+        prev_gdpc = gdpc;
         writeln!(
             out,
-            "{:?}\t{:.2}\t{:0.2}\t{:.2}\t{:.2}\t{:0.2}",
+            "{:?}\t{:.2}\t{:0.2}\t{}\t{:.2}\t{}",
             date,
             gdp / 1000000.0,
             gdp_growth,
-            gdpc,
+            column(gdpc),
             sol,
-            gdpc_growth,
+            column(gdpc_growth),
         )?;
     }
 

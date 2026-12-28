@@ -1,4 +1,8 @@
-use crate::{Vic3Date, markets::Vic3Building, stats::Vic3CountryStats};
+use crate::{
+    Vic3Date,
+    markets::Vic3Building,
+    stats::{Vic3CountryStats, Vic3PopulationStats},
+};
 use serde::{
     Deserialize, Deserializer,
     de::{self, DeserializeOwned, Unexpected},
@@ -24,7 +28,7 @@ pub struct Vic3CountryBudget {
 
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct PopStatistics {
-    pub trend_population: Vic3CountryStats,
+    pub trend_population: Vic3PopulationStats,
 }
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Vic3Country {
@@ -204,6 +208,7 @@ impl Vic3Save {
             let channels = country
                 .pop_statistics
                 .trend_population
+                .0
                 .channels
                 .values_mut();
 
