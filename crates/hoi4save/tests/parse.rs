@@ -353,15 +353,22 @@ fn test_skip_modern_fixed_point_in_nested_value() -> Result<(), Box<dyn Error>> 
         player: String,
     }
 
-    const SAVE_VERSION: u16 = 0x349d;
+    const SAVE_VERSION: u16 = 0x3fff;
+    const VERSION: u16 = 0x4003;
     const IGNORED: u16 = 0x4000;
     const VALUE: u16 = 0x4001;
     const PLAYER: u16 = 0x4002;
 
     let mut data = Vec::new();
+    let version = b"Case Green v1.18.1.0.8549 (de98)";
+    data.extend_from_slice(&VERSION.to_le_bytes());
+    data.extend_from_slice(&0x000f_u16.to_le_bytes());
+    data.extend_from_slice(&(version.len() as u16).to_le_bytes());
+    data.extend_from_slice(version);
+    // The New Order sets a number that the game had in 1.10.
     data.extend_from_slice(&SAVE_VERSION.to_le_bytes());
     data.extend_from_slice(&0x000c_u16.to_le_bytes());
-    data.extend_from_slice(&30_i32.to_le_bytes());
+    data.extend_from_slice(&7_i32.to_le_bytes());
     data.extend_from_slice(&IGNORED.to_le_bytes());
     data.extend_from_slice(&0x0003_u16.to_le_bytes());
     data.extend_from_slice(&VALUE.to_le_bytes());
@@ -377,6 +384,7 @@ fn test_skip_modern_fixed_point_in_nested_value() -> Result<(), Box<dyn Error>> 
 
     let resolver = [
         (SAVE_VERSION, "save_version"),
+        (VERSION, "version"),
         (IGNORED, "ignored"),
         (VALUE, "value"),
         (PLAYER, "player"),

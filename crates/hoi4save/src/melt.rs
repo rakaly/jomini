@@ -128,7 +128,6 @@ where
                 data = rest;
 
                 if save_version_id {
-                    format.observe_i32(x);
                     wtr.write_i32(x)?;
                 } else if known_number {
                     wtr.write_i32(x)?;
@@ -160,6 +159,7 @@ where
                     .split_at_checked(len as usize)
                     .ok_or(Hoi4ErrorKind::Eof)?;
                 data = rest;
+                format.observe_text(x);
                 if id == 0x0017 {
                     wtr.write_unquoted(x)?;
                 } else if wtr.at_unknown_start() {
@@ -172,7 +172,7 @@ where
                 }
             }
             0x000d => {
-                if format.modern_f32() {
+                if format.modern_f32()? {
                     let (id, rest) = data.split_first_chunk::<8>().ok_or(Hoi4ErrorKind::Eof)?;
                     let val = Hoi4Flavor::decode_modern_f64(*id);
                     data = rest;
@@ -196,9 +196,9 @@ where
                 data = rest;
                 wtr.write_i64(val)?
             }
-            id => match resolver.resolve(id) {
+            token => match resolver.resolve(token) {
                 Some(id) => {
-                    format.observe_key(if id == "save_version" { 0x349d } else { 0 });
+                    format.observe_key(token);
                     if !options.verbatim
                         && matches!(id, "is_ironman" | "ironman")
                         && wtr.expecting_key()
@@ -233,11 +233,11 @@ where
                 }
                 None => match options.on_failed_resolve {
                     FailedResolveStrategy::Error => {
-                        return Err(Hoi4ErrorKind::UnknownToken { token_id: id }.into());
+                        return Err(Hoi4ErrorKind::UnknownToken { token_id: token }.into());
                     }
                     _ => {
-                        unknown_tokens.insert(id);
-                        write!(wtr, "__unknown_0x{:x}", id)?;
+                        unknown_tokens.insert(token);
+                        write!(wtr, "__unknown_0x{:x}", token)?;
                     }
                 },
             },

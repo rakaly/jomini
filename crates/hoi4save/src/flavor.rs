@@ -1,3 +1,4 @@
+use crate::version::GameVersion;
 use jomini::{
     binary::{
         BinaryFlavor, BinaryFormat, BinaryFormatContext, FailedResolveStrategy, LexemeId,
@@ -7,8 +8,6 @@ use jomini::{
 };
 use serde::de::Error as _;
 use std::borrow::Cow;
-
-const SAVE_VERSION_ID: u16 = 0x349d;
 
 /// The encoding and the number formats of HoI4 data: UTF-8 text without
 /// `$NAME$` macro parameters, which the syntax parser of jomini reads too.
@@ -51,39 +50,50 @@ impl BinaryFlavor for Hoi4Flavor {
 
 /// Binary format shared by HOI4 deserialization and melting.
 ///
-/// HOI4 changed token `F32` from a four-byte fixed-point value to an
-/// eight-byte fixed-point value in save format version 30. This stateful
-/// format observes `save_version` and transparently accepts either encoding.
+/// HOI4 1.17 changed token `F32` from a four-byte fixed-point value to an
+/// eight-byte fixed-point value. This stateful format reads the game version at
+/// the start of the save and accepts either encoding. An `F32` is an error when
+/// no version came before it, as a wrong size gives wrong values without a sign.
+///
+/// The `save_version` does not tell the sizes apart, because a mod can set its
+/// own: The New Order has 7 and Kaiserreich 171 where the game has 33.
 pub struct Hoi4BinaryFormat<R> {
     resolver: R,
     failed_resolve_strategy: FailedResolveStrategy,
-    pending_save_version: bool,
-    save_version: i32,
+    is_at_version: bool,
+    game_version: Option<GameVersion>,
 }
 
 impl<R: TokenResolver> Hoi4BinaryFormat<R> {
+    /// Create a format that ignores a token it cannot resolve, as each version
+    /// of the game can add some.
     pub fn new(resolver: R) -> Self {
         Self {
             resolver,
-            failed_resolve_strategy: FailedResolveStrategy::Error,
-            pending_save_version: false,
-            save_version: 0,
+            failed_resolve_strategy: FailedResolveStrategy::Ignore,
+            is_at_version: false,
+            game_version: None,
         }
     }
     pub fn with_failed_resolve_strategy(mut self, strategy: FailedResolveStrategy) -> Self {
         self.failed_resolve_strategy = strategy;
         self
     }
-    pub(crate) fn modern_f32(&self) -> bool {
-        self.save_version >= 30
+    pub(crate) fn modern_f32(&self) -> Result<bool, Error> {
+        let version = self.game_version.ok_or_else(|| {
+            Error::custom("the save has no game version that tells the size of its numbers")
+        })?;
+        Ok(version >= GameVersion::new(1, 17))
     }
+
     pub(crate) fn observe_key(&mut self, id: u16) {
-        self.pending_save_version = id == SAVE_VERSION_ID;
+        self.is_at_version =
+            self.game_version.is_none() && self.resolver.resolve(id) == Some("version");
     }
-    pub(crate) fn observe_i32(&mut self, value: i32) {
-        if self.pending_save_version {
-            self.save_version = value;
-            self.pending_save_version = false;
+
+    pub(crate) fn observe_text(&mut self, text: &[u8]) {
+        if std::mem::take(&mut self.is_at_version) {
+            self.game_version = std::str::from_utf8(text).ok().and_then(|x| x.parse().ok());
         }
     }
 
@@ -111,6 +121,7 @@ impl<R: TokenResolver> Hoi4BinaryFormat<R> {
             LexemeId::QUOTED | LexemeId::UNQUOTED => {
                 let (format, source) = cx.parts();
                 let data = source.read_bstr()?;
+                format.observe_text(data);
                 match format.decode_scalar(data) {
                     Cow::Borrowed(x) => visitor.visit_str(x),
                     Cow::Owned(x) => visitor.visit_string(x),
@@ -118,15 +129,11 @@ impl<R: TokenResolver> Hoi4BinaryFormat<R> {
             }
             LexemeId::U32 => visitor.visit_u32(u32::from_le_bytes(*cx.source().take::<4>()?)),
             LexemeId::U64 => visitor.visit_u64(u64::from_le_bytes(*cx.source().take::<8>()?)),
-            LexemeId::I32 => {
-                let x = i32::from_le_bytes(*cx.source().take::<4>()?);
-                cx.format_mut().observe_i32(x);
-                visitor.visit_i32(x)
-            }
+            LexemeId::I32 => visitor.visit_i32(i32::from_le_bytes(*cx.source().take::<4>()?)),
             LexemeId::I64 => visitor.visit_i64(i64::from_le_bytes(*cx.source().take::<8>()?)),
             LexemeId::BOOL => visitor.visit_bool(cx.source().take::<1>()?[0] != 0),
             LexemeId::F32 => {
-                if cx.format().modern_f32() {
+                if cx.format().modern_f32()? {
                     visitor.visit_f64(Hoi4Flavor::decode_modern_f64(*cx.source().take::<8>()?))
                 } else {
                     visitor.visit_f32(Hoi4Flavor::decode_legacy_f32(*cx.source().take::<4>()?))
@@ -163,7 +170,7 @@ impl<R: TokenResolver> BinaryFormat for Hoi4BinaryFormat<R> {
                             cx.source().take::<4>()?;
                         }
                         LexemeId::F32 => {
-                            if cx.format().modern_f32() {
+                            if cx.format().modern_f32()? {
                                 cx.source().take::<8>()?;
                             } else {
                                 cx.source().take::<4>()?;
@@ -180,17 +187,14 @@ impl<R: TokenResolver> BinaryFormat for Hoi4BinaryFormat<R> {
                 }
             }
             LexemeId::QUOTED | LexemeId::UNQUOTED => {
-                cx.source().read_bstr()?;
+                let (format, source) = cx.parts();
+                format.observe_text(source.read_bstr()?);
             }
-            LexemeId::I32 => {
-                let value = i32::from_le_bytes(*cx.source().take::<4>()?);
-                cx.format_mut().observe_i32(value);
-            }
-            LexemeId::U32 => {
+            LexemeId::I32 | LexemeId::U32 => {
                 cx.source().take::<4>()?;
             }
             LexemeId::F32 => {
-                if cx.format().modern_f32() {
+                if cx.format().modern_f32()? {
                     cx.source().take::<8>()?;
                 } else {
                     cx.source().take::<4>()?;
