@@ -1,12 +1,15 @@
+use arena_serde::{Arena, ArenaDeserialize};
 use highway::HighwayHash;
 use jomini::binary::TokenResolver;
 use std::{
+    collections::BTreeSet,
     error::Error,
     io::{BufWriter, Read},
     sync::LazyLock,
 };
 use vic3save::{
-    BasicTokenResolver, DeserializeVic3, JominiFileKind, MeltOptions, Vic3Date, Vic3File, Vic3Melt,
+    BasicTokenResolver, DeserializeVic3, JominiFileKind, MeltOptions, SaveContentKind,
+    Vic3BinaryDeserialization, Vic3Date, Vic3File, Vic3Melt, models::Gamestate,
     savefile::Vic3Save,
 };
 
@@ -28,6 +31,17 @@ fn test_parse_ironman() -> Result<(), Box<dyn Error>> {
     let save: Vic3Save = (&file).deserialize(&*TOKENS)?;
 
     assert_eq!(save.meta_data.version, String::from("1.7.1"));
+
+    // Without a record, the world must not look destitute
+    let arena = Arena::new();
+    let SaveContentKind::Binary(mut content) = file.gamestate()? else {
+        panic!("expected a binary save");
+    };
+    let save = Gamestate::deserialize_in_arena(&mut content.deserializer(&*TOKENS), &arena)?;
+    let states = save.states.values().map(|x| &x.pop_statistics);
+    let inhabited = states.filter(|x| x.people() > 0);
+    let sol: Vec<_> = inhabited.map(|x| x.standard_of_living()).collect();
+    assert_eq!(sol, [None; 966]);
     Ok(())
 }
 
@@ -133,6 +147,62 @@ fn test_parse_ironman_slice() -> Result<(), Box<dyn Error>> {
         .trend_population;
     let start = Vic3Date::from_ymdh(1836, 1, 1, 0);
     assert!(people.iter().eq([(start, 15_681_769.0)]));
+    Ok(())
+}
+
+#[test]
+fn test_gamestate_is_the_same_from_binary_and_text() -> Result<(), Box<dyn Error>> {
+    if TOKENS.is_empty() {
+        return Ok(());
+    }
+
+    let file = Vic3File::from_file(utils::request_file("america.v3"))?;
+    let arena = Arena::new();
+    let SaveContentKind::Binary(mut content) = file.gamestate()? else {
+        panic!("expected a binary save");
+    };
+    let save = Gamestate::deserialize_in_arena(&mut content.deserializer(&*TOKENS), &arena)?;
+
+    let mut melted = Vec::new();
+    (&file).melt(MeltOptions::new(), &*TOKENS, &mut melted)?;
+    let melted = Vic3File::from_slice(&melted)?;
+    let SaveContentKind::Text(mut content) = melted.gamestate()? else {
+        panic!("expected a text save");
+    };
+    let text = Gamestate::deserialize_in_arena(&mut content.deserializer(), &arena)?;
+    assert!(save == text);
+
+    let countries = save.country_manager.database.iter();
+    let living: BTreeSet<_> = countries.filter(|x| !x.1.dead).map(|x| x.0).collect();
+    let ranked = save.country_rankings.iter().map(|x| x.country).collect();
+    assert_eq!(living, ranked);
+
+    let (_, player) = save.players.iter().next().unwrap();
+    let country = save.country_manager.database.get(player.country).unwrap();
+    assert_eq!(country.definition, "USA");
+    let [previous] = save.previous_played else {
+        panic!("expected one player");
+    };
+    assert_eq!(
+        (previous.name, previous.country),
+        (player.user, player.country)
+    );
+    // The census of 1840 counted 17.1 million
+    let people = country.pop_statistics.people();
+    assert!((12_000_000..18_000_000).contains(&people), "{people}");
+    let sol = country.pop_statistics.standard_of_living().unwrap();
+    assert!((8.0..15.0).contains(&sol), "{sol}");
+
+    // Every land province in the game's map files is in exactly one state
+    let mut provinces: Vec<_> = save
+        .states
+        .iter()
+        .flat_map(|x| x.1.provinces.iter())
+        .collect();
+    assert_eq!(provinces.len(), 40_718);
+    provinces.sort_unstable();
+    provinces.dedup();
+    assert_eq!(provinces.len(), 40_718);
     Ok(())
 }
 

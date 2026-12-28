@@ -1,6 +1,9 @@
+use arena_serde::{Arena, ArenaDeserialize};
 use serde::Deserialize;
 use std::error::Error;
-use vic3save::{JominiFileKind, SaveDataKind, Vic3Date, Vic3File};
+use vic3save::{
+    JominiFileKind, SaveContentKind, SaveDataKind, Vic3Date, Vic3File, models::Gamestate,
+};
 
 mod utils;
 
@@ -33,6 +36,24 @@ fn can_parse_debug() -> Result<(), Box<dyn Error>> {
     };
 
     assert_eq!(&out, &expected);
+
+    // It names who plays and the two sides of a pact in the older form.
+    let arena = Arena::new();
+    let SaveContentKind::Text(mut content) = file.gamestate()? else {
+        panic!("Expected a text save");
+    };
+    let save = Gamestate::deserialize_in_arena(&mut content.deserializer(), &arena)?;
+    let tag = |id| save.country_manager.database.get(id).unwrap().definition;
+    let [player] = save.previous_played else {
+        panic!("Expected one player");
+    };
+    assert_eq!(
+        (tag(player.country), save.players.values().count()),
+        ("CHL", 0)
+    );
+    let mut subjects = save.pacts.values().filter(|x| x.action == "personal_union");
+    let targets = subjects.next().unwrap().targets;
+    assert_eq!((tag(targets.first), tag(targets.second)), ("NET", "LUX"));
 
     Ok(())
 }

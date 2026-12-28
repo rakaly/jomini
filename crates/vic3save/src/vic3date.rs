@@ -1,3 +1,4 @@
+use arena_serde::{Arena, ArenaDeserialize};
 pub use jomini::common::PdsDate;
 use jomini::common::{Date, DateError, DateFormat, PdsDateFormatter, RawDate};
 use serde::{
@@ -262,6 +263,15 @@ impl<'de> Deserialize<'de> for Vic3Date {
         } else {
             Vic3Date::from_parts(Deserialize::deserialize(deserializer)?)
         }
+    }
+}
+
+impl<'bump> ArenaDeserialize<'bump> for Vic3Date {
+    fn deserialize_in_arena<'de, D: Deserializer<'de>>(
+        deserializer: D,
+        _: &'bump Arena,
+    ) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
     }
 }
 

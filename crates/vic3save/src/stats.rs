@@ -73,16 +73,14 @@ pub struct Vic3CountryStatsIter<'a> {
 }
 
 impl<'a> Vic3CountryStatsIter<'a> {
-    fn new(stats: &'a Vic3CountryStats) -> Self {
+    /// `channel` is the date of the last sample and the values.
+    pub(crate) fn new(sample_rate: i32, channel: Option<(Vic3Date, &'a [f64])>) -> Self {
         let game_start = Vic3Date::from_ymdh(1836, 1, 1, 0);
-        let (last, values): (_, &[f64]) = match stats.channels.get(&0) {
-            Some(channel) => (channel.date, &channel.values),
-            None => (game_start, &[]),
-        };
+        let (last, values) = channel.unwrap_or((game_start, &[]));
         let updates = Updates {
             last,
             oldest: game_start.days_until(&last).max(0),
-            days_per_value: (stats.sample_rate / 4).max(1),
+            days_per_value: (sample_rate / 4).max(1),
         };
         let samples = if updates.days_per_value <= 7 {
             updates.frequent_samples(values)
@@ -508,7 +506,11 @@ impl Vic3CountryStats {
     /// In multiplayer, the game can also drop the older values, so the first
     /// sample can be decades later than the start of the country.
     pub fn iter(&self) -> Vic3CountryStatsIter<'_> {
-        Vic3CountryStatsIter::new(self)
+        let channel = self.channels.get(&0);
+        Vic3CountryStatsIter::new(
+            self.sample_rate,
+            channel.map(|x| (x.date, x.values.as_slice())),
+        )
     }
     pub fn growth_rate(
         &self,
