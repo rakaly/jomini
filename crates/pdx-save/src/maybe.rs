@@ -1,3 +1,4 @@
+use arena_serde::{Arena, ArenaDeserialize};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{
@@ -249,34 +250,34 @@ where
 }
 
 // ArenaDeserialize implementation for Maybe
-impl<'bump, T> arena_serde::ArenaDeserialize<'bump> for Maybe<T>
+impl<'bump, T> ArenaDeserialize<'bump> for Maybe<T>
 where
-    T: arena_serde::ArenaDeserialize<'bump>,
+    T: ArenaDeserialize<'bump>,
 {
     fn deserialize_in_arena<'de, D>(
         deserializer: D,
-        allocator: &'bump arena_serde::Arena,
+        allocator: &'bump Arena,
     ) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         fn deserialize_special_value_arena<'de, 'bump, D, T, S>(
             deserializer: D,
-            allocator: &'bump arena_serde::Arena,
+            allocator: &'bump Arena,
         ) -> Result<S, D::Error>
         where
             D: Deserializer<'de>,
-            T: arena_serde::ArenaDeserialize<'bump>,
+            T: ArenaDeserialize<'bump>,
             S: SpecialValueDeserializer<T>,
         {
             struct SpecialArenaVisitor<'bump, T, S> {
-                allocator: &'bump arena_serde::Arena,
+                allocator: &'bump Arena,
                 marker: PhantomData<(T, S)>,
             }
 
             impl<'de, 'bump, T, S> de::Visitor<'de> for SpecialArenaVisitor<'bump, T, S>
             where
-                T: arena_serde::ArenaDeserialize<'bump>,
+                T: ArenaDeserialize<'bump>,
                 S: SpecialValueDeserializer<T>,
             {
                 type Value = S;

@@ -678,10 +678,10 @@ fn assert_diplomacy(save: &Gamestate<'_>) {
 /// trades bring to a market is what the market got by trade, good by good, but
 /// for the few trades that changed since.
 fn assert_trades(save: &Gamestate<'_>) {
-    let paths = &save.trade_path_manager.database;
+    let paths = &save.trade_path_manager;
     let mut moved: HashMap<_, f64> = HashMap::new();
     for trade in save.trade_manager.database.values() {
-        let path = paths.get(trade.path.expect("a path")).unwrap();
+        let path = paths.database.get(trade.path.expect("a path")).unwrap();
         let trader = trade.owner.xor(path.country).expect("one country");
         assert_eq!(paths.trader(trade), Some(trader));
         assert!(save.countries.get(trader).is_some());
