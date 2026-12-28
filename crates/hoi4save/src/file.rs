@@ -55,15 +55,21 @@ impl Hoi4File {
     }
 
     /// Parse a HOI4 file from a file
-    pub fn from_file(mut file: File) -> Result<Hoi4FsFile, Hoi4Error> {
+    pub fn from_file(file: File) -> Result<Hoi4FsFile, Hoi4Error> {
+        Self::from_reader(file)
+    }
+
+    /// Parse a HOI4 file from a stream, so that the save never needs to be in
+    /// memory as a whole
+    pub fn from_reader<R: Read>(mut reader: R) -> Result<Hoi4FsFile<R>, Hoi4Error> {
         let mut header = [0u8; TXT_HEADER.len()];
-        file.read_exact(&mut header)?;
+        reader.read_exact(&mut header)?;
         match file_header(&header) {
             Some((FileHeader::Text, _)) => Ok(Hoi4FsFile {
-                kind: Hoi4FsFileKind::Text(Hoi4TextReader::from_reader(file)),
+                kind: Hoi4FsFileKind::Text(Hoi4TextReader::from_reader(reader)),
             }),
             Some((FileHeader::Binary, _)) => Ok(Hoi4FsFile {
-                kind: Hoi4FsFileKind::Binary(Hoi4Binary(file)),
+                kind: Hoi4FsFileKind::Binary(Hoi4Binary(reader)),
             }),
             None => Err(Hoi4Error::new(Hoi4ErrorKind::UnknownHeader)),
         }
@@ -152,21 +158,21 @@ impl<'a> Hoi4SliceFile<'a> {
     }
 }
 
-pub enum Hoi4FsFileKind {
-    Text(Hoi4TextReader<File>),
-    Binary(Hoi4Binary<File>),
+pub enum Hoi4FsFileKind<R = File> {
+    Text(Hoi4TextReader<R>),
+    Binary(Hoi4Binary<R>),
 }
 
-pub struct Hoi4FsFile {
-    pub kind: Hoi4FsFileKind,
+pub struct Hoi4FsFile<R = File> {
+    pub kind: Hoi4FsFileKind<R>,
 }
 
-impl Hoi4FsFile {
-    pub fn kind(&self) -> &Hoi4FsFileKind {
+impl<R: Read> Hoi4FsFile<R> {
+    pub fn kind(&self) -> &Hoi4FsFileKind<R> {
         &self.kind
     }
 
-    pub fn kind_mut(&mut self) -> &mut Hoi4FsFileKind {
+    pub fn kind_mut(&mut self) -> &mut Hoi4FsFileKind<R> {
         &mut self.kind
     }
 
@@ -181,9 +187,22 @@ impl Hoi4FsFile {
     where
         RES: TokenResolver,
     {
+        self.parse(resolver)
+    }
+
+    /// Read the save as another model, such as one of only a few fields
+    pub fn parse<T, RES>(&mut self, resolver: RES) -> Result<T, Hoi4Error>
+    where
+        RES: TokenResolver,
+        T: DeserializeOwned,
+    {
         match &mut self.kind {
-            Hoi4FsFileKind::Text(file) => Ok(file.as_ref().deserializer().deserialize()?),
-            Hoi4FsFileKind::Binary(file) => file.as_ref().deserializer(resolver).deserialize(),
+            Hoi4FsFileKind::Text(file) => {
+                Ok(Hoi4TextReader(&mut file.0).deserializer().deserialize()?)
+            }
+            Hoi4FsFileKind::Binary(file) => {
+                Hoi4Binary(&mut file.0).deserializer(resolver).deserialize()
+            }
         }
     }
 
