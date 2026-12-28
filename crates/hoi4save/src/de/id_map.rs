@@ -89,3 +89,12 @@ where
         marker: PhantomData,
     })
 }
+
+/// Deserialize the integer id keys of a map, without the values
+pub fn deserialize_id_keys<'de, D>(deserializer: D) -> Result<Vec<u32>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let entries: Vec<(Id, de::IgnoredAny)> = super::deserialize_vec_pair(deserializer)?;
+    Ok(entries.into_iter().map(|(Id(id), _)| id).collect())
+}
