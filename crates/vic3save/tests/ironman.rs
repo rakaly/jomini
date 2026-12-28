@@ -2,7 +2,7 @@ use highway::HighwayHash;
 use jomini::binary::TokenResolver;
 use std::{
     error::Error,
-    io::{BufWriter, Cursor, Read},
+    io::{BufWriter, Read},
     sync::LazyLock,
 };
 use vic3save::{
@@ -54,23 +54,20 @@ fn test_melt_snapshot() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let zip_file = utils::request_file("egalitarian_melted4.v3");
-    let zip_data = {
-        let mut buf = Vec::new();
-        let mut reader = zip_file;
-        reader.read_to_end(&mut buf)?;
-        buf
-    };
-
     let file = utils::request_file("egalitarian2.v3");
     let file = Vic3File::from_file(file)?;
-    let mut out = Cursor::new(Vec::new());
+    let hasher = highway::HighwayHasher::default();
+    let mut writer = BufWriter::with_capacity(0x8000, hasher);
     let options = MeltOptions::new().verbatim(true);
-    (&file).melt(options, &*TOKENS, &mut out)?;
-
-    assert!(
-        zip_data == out.into_inner(),
-        "melted file should match snapshot"
+    (&file).melt(options, &*TOKENS, &mut writer)?;
+    let hash = writer.into_inner().unwrap().finalize256();
+    let hex = format!(
+        "0x{:016x}{:016x}{:016x}{:016x}",
+        hash[0], hash[1], hash[2], hash[3]
+    );
+    assert_eq!(
+        hex,
+        "0x4bdb41726678f8ff96dd6fa8610dcec1ac1a2d31b30f19e4e80f34c0eb24365d"
     );
     Ok(())
 }
@@ -152,7 +149,7 @@ fn test_melt_1_9_snapshot() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         hex,
-        "0xfe2c198f1ef3f072dcfdcab097f5b9246fc3431d1acb60b027e46686bc47d2d7"
+        "0x98ef51cfabdd7a941dcf4cf56c778c5e909126e3e6c159a1fe09428096f94c8a"
     );
     Ok(())
 }

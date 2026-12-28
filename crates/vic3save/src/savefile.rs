@@ -192,35 +192,6 @@ impl Vic3Save {
             .map(|(_, country)| country)
             .expect("for there to be at least one country")
     }
-
-    /// Certain binary floating point values contain a different encoding and so
-    /// this function will attempt to normalize these oddities so the same
-    /// calculations can be ran on both the binary and plaintext formats.
-    /// See "ReencodeScalar" in the melter for other affected fields
-    pub fn normalize(mut self) -> Self {
-        let countries = self
-            .country_manager
-            .database
-            .values_mut()
-            .filter_map(|c| c.as_mut());
-
-        for country in countries {
-            let channels = country
-                .pop_statistics
-                .trend_population
-                .0
-                .channels
-                .values_mut();
-
-            for channel in channels {
-                for value in &mut channel.values {
-                    *value *= 100_000.0;
-                }
-            }
-        }
-
-        self
-    }
 }
 
 #[cfg(test)]
