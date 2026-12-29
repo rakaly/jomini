@@ -2,14 +2,16 @@ use arena_serde::{Arena, ArenaDeserialize};
 use highway::HighwayHash;
 use jomini::binary::TokenResolver;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     error::Error,
     io::{BufWriter, Read},
     sync::LazyLock,
 };
 use vic3save::{
     BasicTokenResolver, DeserializeVic3, JominiFileKind, MeltOptions, SaveContentKind,
-    Vic3BinaryDeserialization, Vic3Date, Vic3File, Vic3Melt, markets::Vic3Good, models::Gamestate,
+    Vic3BinaryDeserialization, Vic3Date, Vic3File, Vic3Melt,
+    markets::{Vic3Good, mean_prices},
+    models::Gamestate,
     savefile::Vic3Save,
 };
 
@@ -63,6 +65,34 @@ fn test_parse_observer() -> Result<(), Box<dyn Error>> {
     assert_eq!(save.previous_played, []);
     // The country with the most income stands in for the player
     assert_eq!(save.get_last_played_country().definition, "CHI");
+
+    let arena = Arena::new();
+    let SaveContentKind::Binary(mut content) = file.gamestate()? else {
+        panic!("expected a binary save");
+    };
+    let save = Gamestate::deserialize_in_arena(&mut content.deserializer(&*TOKENS), &arena)?;
+    let (id, _) = save.wars.iter().nth(1).unwrap();
+    let mut plays = save.diplomatic_plays.values();
+    let play = plays.find(|x| x.war == Some(id)).unwrap();
+    assert_eq!(play.kind, "dp_annex_war");
+    let casualties: Vec<_> = play
+        .casualties
+        .iter()
+        .map(|x| (x.country, x.total()))
+        .collect();
+    assert_eq!(casualties, [(play.initiator, 3675), (play.target, 2201)]);
+
+    let countries = &save.country_manager;
+    let mut countries = countries.database.iter();
+    let (britain, _) = countries.find(|x| x.1.definition == "GBR").unwrap();
+    let units = save.combat_units.values();
+    assert_eq!(units.filter(|x| x.country == Some(britain)).count(), 156);
+
+    let grain = Vic3Good::new(7);
+    let world: BTreeMap<_, _> = save.markets.world_market.prices().collect();
+    assert_eq!(world[&grain], 18.3333);
+    let paid = mean_prices(save.buildings.values().flat_map(|x| x.trades()));
+    assert!((paid[&grain] - 16.1816).abs() < 0.0001);
     Ok(())
 }
 
@@ -191,10 +221,6 @@ fn test_gamestate_is_the_same_from_binary_and_text() -> Result<(), Box<dyn Error
         (previous.name, previous.country),
         (player.user, player.country)
     );
-    // Before the first trade, the grain of the world costs what the game allows at most.
-    let prices: Vec<_> = save.markets.world_market.prices().collect();
-    assert_eq!(prices.len(), 49);
-    assert_eq!(prices[7], (Vic3Good::new(7), 35.0));
     // The census of 1840 counted 17.1 million
     let people = country.pop_statistics.people();
     assert!((12_000_000..18_000_000).contains(&people), "{people}");

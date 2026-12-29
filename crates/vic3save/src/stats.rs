@@ -523,6 +523,8 @@ impl Vic3CountryStats {
     /// The last date is exact. Since version 1.15, the older dates are estimates
     /// for a country that a player joined or left, and can be years off. The game
     /// then rewrites the values, and does not record when.
+    /// [`CountryManager::timeline`](crate::models::CountryManager::timeline) has
+    /// better dates.
     ///
     /// The country of a player is sampled more often. An unchanged value there
     /// looks like a copy, so this returns it only once in 63 days.

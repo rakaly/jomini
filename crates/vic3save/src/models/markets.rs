@@ -22,7 +22,8 @@ struct PriceTrend<'bump> {
     channels: &'bump [(Vic3Good, PriceChannel<'bump>)],
 }
 
-/// A year of prices. Each week, the newest replaces the oldest where it stands.
+/// The weekly prices of the last year, as a ring: each new price replaces the
+/// oldest.
 #[derive(Debug, PartialEq, ArenaDeserialize)]
 struct PriceChannel<'bump> {
     /// How many prices were written since the start of the game

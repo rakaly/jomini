@@ -1,5 +1,5 @@
 use arena_serde::{ArenaDeserialize, ArenaSeed};
-use pdx_save::Maybe;
+use pdx_save::{Maybe, deserialize_pairs};
 use serde::{Deserializer, de};
 use std::{fmt, marker::PhantomData};
 
@@ -49,4 +49,19 @@ where
         allocator,
         marker: PhantomData,
     })
+}
+
+type Pairs<'bump, K, V> = &'bump [(K, V)];
+
+/// [`deserialize_pairs`] for a field that a save may omit.
+pub fn deserialize_pairs_opt<'bump, 'de, D, K, V>(
+    deserializer: D,
+    allocator: &'bump arena_serde::Arena,
+) -> Result<Option<Pairs<'bump, K, V>>, D::Error>
+where
+    D: Deserializer<'de>,
+    K: ArenaDeserialize<'bump> + 'bump,
+    V: ArenaDeserialize<'bump> + 'bump,
+{
+    deserialize_pairs(deserializer, allocator).map(Some)
 }

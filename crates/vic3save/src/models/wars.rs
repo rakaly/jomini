@@ -9,13 +9,13 @@ id!(CombatUnitId);
 
 #[derive(Debug, PartialEq, ArenaDeserialize)]
 pub struct War<'bump> {
-    /// The war is over. It stays in the save with its dates, but its
-    /// participants and its [play](DiplomaticPlay) are gone.
+    /// The war is over. The save keeps its dates, and usually drops its
+    /// participants and its [play](DiplomaticPlay).
     #[arena(default)]
     pub dead: bool,
     pub start_date: Option<Vic3Date>,
-    /// Those that fight now. One that made a separate peace is only in the
-    /// [casualties](DiplomaticPlay::casualties).
+    /// The countries that still fight. One that made a separate peace is only in
+    /// the [casualties](DiplomaticPlay::casualties).
     #[arena(default)]
     pub war_participants: &'bump [WarParticipant],
 }
@@ -25,7 +25,8 @@ pub struct WarParticipant {
     pub country: CountryId,
 }
 
-/// A demand of one country on another. It has a war once neither backs down.
+/// A demand of one country on another, which becomes a war if neither side backs
+/// down.
 #[derive(Debug, PartialEq, ArenaDeserialize)]
 pub struct DiplomaticPlay<'bump> {
     /// The key of what the initiator demands, such as `dp_annex_war`.
@@ -36,7 +37,7 @@ pub struct DiplomaticPlay<'bump> {
     /// The state that the demand is about. Some kinds of demand have none, and
     /// others name one that says nothing.
     pub state: Option<StateId>,
-    /// An ID that no war has, until there is one.
+    /// Before the war starts, this is an ID that no war has.
     pub war: Option<WarId>,
     #[arena(default)]
     pub casualties: &'bump [Casualties<'bump>],

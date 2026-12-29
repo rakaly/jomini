@@ -122,12 +122,12 @@ pub struct Vic3Building {
     pub level: i32,
 }
 
-/// What a building paid in a week for the only good that it used, or earned with
-/// the only one that it made
+/// The weekly amount and total price of one good, from a building that buys or
+/// sells only that good
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vic3Trade {
     pub good: Vic3Good,
-    /// A week
+    /// Units a week
     pub units: f64,
     /// Pounds a week
     pub total: f64,
@@ -144,7 +144,8 @@ impl Vic3Trade {
 }
 
 impl Vic3Building {
-    /// Of the good that it used and of the one that it made, where each is the only one
+    /// The purchase of a building that uses one good, and the sale of one that makes
+    /// one good, for [`mean_prices`]
     pub fn trades(&self) -> impl Iterator<Item = Vic3Trade> {
         let trade = |goods: &BuildingGoods, total| {
             Vic3Trade::new(goods.goods.iter().map(|(x, y)| (*x, y.value())), total)
@@ -155,17 +156,14 @@ impl Vic3Building {
     }
 }
 
-/// The mean price of each good that some building trades alone, over all units of
-/// these trades.
+/// The mean price of each good in pounds, weighted by units.
 ///
-/// The save has no prices of the market of a country, only what a building paid and
-/// earned for all of its goods together. To solve these sums for the price of each
-/// good does not work, since states have prices of their own and the sums do not
-/// agree: next to the buildings that show a price, more than a quarter of the solved
-/// ones were off by over 20% of the base price.
+/// The save has no prices of the market of a country. It has only what each building
+/// paid and earned for all its goods together, so only a building with a single good
+/// shows a price.
 ///
-/// A good with `local = yes` in `common/goods`, such as electricity, has a market in
-/// each state and no price of a country.
+/// Leave out goods with `local = yes` in `common/goods`, such as electricity. Each
+/// state has its own price for them.
 pub fn mean_prices(trades: impl IntoIterator<Item = Vic3Trade>) -> BTreeMap<Vic3Good, f64> {
     let mut sums: BTreeMap<Vic3Good, (f64, f64)> = BTreeMap::new();
     for trade in trades {

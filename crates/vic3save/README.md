@@ -19,6 +19,8 @@ let save: Vic3Save = (&file).deserialize(&resolver).unwrap();
 assert_eq!(save.meta_data.version, String::from("1.7.1"));
 ```
 
+`models::Gamestate` reads more of a save, such as its states, pops and wars.
+
 ## Ironman
 
 Ironman saves are supported through a provided `TokenResolver`. Per PDS counsel, the data to construct such a `TokenResolver` is not distributed here.

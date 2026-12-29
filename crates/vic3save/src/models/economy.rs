@@ -33,17 +33,17 @@ pub struct Building<'bump> {
     pub input_goods: Goods<'bump>,
     #[arena(default)]
     pub output_goods: Goods<'bump>,
-    /// What all the goods that it used cost, in pounds a week.
+    /// Pounds a week paid for all input goods
     #[arena(default)]
     pub goods_cost: f64,
-    /// What all the goods that it made earned, in pounds a week.
+    /// Pounds a week earned from all output goods
     #[arena(default)]
     pub goods_sales: f64,
 }
 
 impl Building<'_> {
-    /// Of the good that it used and of the one that it made, where each is the only one. They
-    /// give [`mean_prices`](crate::markets::mean_prices).
+    /// The purchase of a building that uses one good, and the sale of one that makes
+    /// one good, for [`mean_prices`](crate::markets::mean_prices)
     pub fn trades(&self) -> impl Iterator<Item = Vic3Trade> {
         let trade = |goods: &Goods<'_>, total| Vic3Trade::new(goods.iter(), total);
         let used = trade(&self.input_goods, self.goods_cost);

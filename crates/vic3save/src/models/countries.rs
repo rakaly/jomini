@@ -1,7 +1,12 @@
 use super::{Color, SlotDatabase, StateId, id};
-use crate::{Vic3Date, WholeNumber, stats::Vic3CountryStatsIter, timeline::Timeline};
-use arena_serde::ArenaDeserialize;
+use crate::{
+    Vic3Date, WholeNumber,
+    stats::{Vic3CountryStatsIter, oldest_first},
+    timeline::{Timeline, WEEKLY},
+};
+use arena_serde::{Arena, ArenaDeserialize};
 use pdx_save::deserialize_pairs;
+use serde::Deserializer;
 use std::cmp::Reverse;
 
 id!(
@@ -11,7 +16,7 @@ id!(
 );
 
 id!(
-    /// The index of a culture
+    /// The number of a culture in this save
     CultureId
 );
 
@@ -79,11 +84,27 @@ pub struct DynamicName<'bump> {
     pub use_overlord_prefix: bool,
 }
 
-impl Country<'_> {
-    /// When the figures of the country are from, in a save of several players. `None` for a country
-    /// without figures, and when no dates fit them.
+impl CountryManager<'_> {
+    /// The dates of the statistics of a country, for [`Series::iter_on`] and
+    /// [`PopStatistics::records_on`].
+    ///
+    /// `None` for saves from before version 1.15, in which [`Series::iter`] has
+    /// the right dates. Also for a country without GDP, and when no dates fit.
     pub fn timeline(&self, id: CountryId) -> Option<Timeline> {
-        // The game reads them on the same day, but some can go back further.
+        // Older versions sample the countries of the AI as often as those of
+        // players.
+        let is_slow = |x: &Country<'_>| x.gdp.sample_rate > WEEKLY;
+        if !self.database.values().any(is_slow) {
+            return None;
+        }
+        self.database.get(id)?.timeline(id)
+    }
+}
+
+impl Country<'_> {
+    fn timeline(&self, id: CountryId) -> Option<Timeline> {
+        // All series that end on the same day share their dates, but some start
+        // earlier.
         let (last, _) = self.gdp.last()?;
         let figures = [&self.gdp, &self.literacy, &self.standard_of_living];
         let mut figures: Vec<_> = figures
@@ -107,10 +128,10 @@ impl Country<'_> {
     }
 }
 
-/// A figure of a country over time.
+/// A statistic of a country over time, such as GDP.
 ///
-/// In multiplayer, it can begin decades after the country did, and on another
-/// date than the other figures of the country: GDP in 1861, for example, and
+/// In multiplayer, it can start decades after the country did, and on another
+/// date than the other statistics of the country: GDP in 1861, for example, and
 /// literacy in 1836.
 #[derive(Debug, Default, PartialEq, ArenaDeserialize)]
 pub struct Series<'bump> {
@@ -119,15 +140,42 @@ pub struct Series<'bump> {
     channels: &'bump [(i32, Channel<'bump>)],
 }
 
-#[derive(Debug, PartialEq, ArenaDeserialize)]
+#[derive(Debug, PartialEq)]
 struct Channel<'bump> {
     date: Vic3Date,
+    /// Oldest first
     values: &'bump [f64],
+}
+
+impl<'bump> ArenaDeserialize<'bump> for Channel<'bump> {
+    fn deserialize_in_arena<'de, D: Deserializer<'de>>(
+        deserializer: D,
+        arena: &'bump Arena,
+    ) -> Result<Self, D::Error> {
+        #[derive(ArenaDeserialize)]
+        struct Ring<'bump> {
+            date: Vic3Date,
+            index: i32,
+            values: &'bump [f64],
+        }
+        let ring = Ring::deserialize_in_arena(deserializer, arena)?;
+        let mut values = ring.values;
+        if ring.index > values.len() as i32 {
+            let ordered = arena.alloc_slice_copy(values);
+            oldest_first(ordered, ring.index);
+            values = ordered;
+        }
+        Ok(Channel {
+            date: ring.date,
+            values,
+        })
+    }
 }
 
 impl Series<'_> {
     /// Dated samples, oldest first, as in
-    /// [`Vic3CountryStats::iter`](crate::stats::Vic3CountryStats::iter).
+    /// [`Vic3CountryStats::iter`](crate::stats::Vic3CountryStats::iter). For the
+    /// dates of a country that a player joined or left, use [`Series::iter_on`].
     ///
     /// Empty for a country that the game never measured: a decentralized one, or
     /// one that is only days old.
@@ -136,7 +184,8 @@ impl Series<'_> {
         Vic3CountryStatsIter::new(self.sample_rate, channel.map(|(_, x)| (x.date, x.values)))
     }
 
-    /// Dated samples of a country in a save of several players, oldest first
+    /// The samples with the dates of `timeline`, oldest first. A series that ends
+    /// on another day than GDP has the dates of [`Series::iter`].
     pub fn iter_on(&self, timeline: &Timeline) -> Vic3CountryStatsIter<'_> {
         match self.last() {
             Some((last, _)) if last == timeline.last() => {
@@ -152,28 +201,28 @@ impl Series<'_> {
     }
 
     /// The last sample. It can be weeks older than the save.
-    pub fn last(&self) -> Option<(Vic3Date, f64)> {
+    pub(crate) fn last(&self) -> Option<(Vic3Date, f64)> {
         let (_, channel) = self.channels.iter().find(|(id, _)| *id == 0)?;
         Some((channel.date, *channel.values.last()?))
     }
 }
 
-/// People of a country or a state. The game leaves out a figure that is zero.
-/// The other names are of version 1.1.
+/// The people of a country or a state. The save leaves out a number that is zero.
+/// The aliases are the names in version 1.1.
 #[derive(Debug, PartialEq, ArenaDeserialize)]
 pub struct PopStatistics<'bump> {
     #[arena(default, alias = "lower_strata_pops")]
-    pub population_lower_strata: WholeNumber,
+    population_lower_strata: WholeNumber,
     #[arena(default, alias = "middle_strata_pops")]
-    pub population_middle_strata: WholeNumber,
+    population_middle_strata: WholeNumber,
     #[arena(default, alias = "upper_strata_pops")]
-    pub population_upper_strata: WholeNumber,
+    population_upper_strata: WholeNumber,
     #[arena(default, alias = "radicals")]
     pub population_radicals: WholeNumber,
     /// The sum of the standard of living over all people, by culture. Empty in
     /// saves of older versions, such as 1.7.
     #[arena(default, deserialize_with = "deserialize_pairs")]
-    pub standard_of_living_by_culture: &'bump [(CultureId, WholeNumber)],
+    standard_of_living_by_culture: &'bump [(CultureId, WholeNumber)],
     /// Only of a country.
     #[arena(alias = "population_trend")]
     trend_population: Option<Series<'bump>>,
@@ -189,14 +238,15 @@ impl PopStatistics<'_> {
 
     /// The people of a country on the dates that the game counted them, oldest
     /// first, as in [`Vic3PopulationStats::iter`](crate::stats::Vic3PopulationStats::iter).
-    /// Decades can lie between two of them, and in multiplayer a date can be years
-    /// off, see [`PopStatistics::records_on`].
+    /// Decades can lie between two of them. For the dates of a country that a
+    /// player joined or left, use [`PopStatistics::records_on`].
     pub fn records(&self) -> impl Iterator<Item = (Vic3Date, f64)> {
         let series = self.trend_population.iter();
         series.flat_map(|x| x.iter().changes())
     }
 
-    /// As [`PopStatistics::records`], for a country in a save of several players
+    /// As [`PopStatistics::records`], with the dates of `timeline`. Leaves out
+    /// counts whose date is not known.
     pub fn records_on(&self, timeline: &Timeline) -> impl Iterator<Item = (Vic3Date, f64)> {
         let series = self.trend_population.iter();
         series.flat_map(|x| {
@@ -240,4 +290,25 @@ pub enum CountryRank {
     DecentralizedPower,
     #[arena(other)]
     Other,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_series_starts_with_its_oldest_value() {
+        // The game has written 5 values in a channel for 3
+        let text = b"sample_rate=4 channels={ 0={ date=1836.1.5 index=5 values={ 4 5 3 } } }";
+        let arena = Arena::new();
+        let mut text =
+            jomini::text::de::TextDeserializer::from_slice(text, jomini::Utf8Encoding::new());
+        let series = Series::deserialize_in_arena(&mut text, &arena).unwrap();
+        let day = |day| Vic3Date::from_ymdh(1836, 1, day, 0);
+        assert!(
+            series
+                .iter()
+                .eq([(day(3), 3.0), (day(4), 4.0), (day(5), 5.0)])
+        );
+    }
 }

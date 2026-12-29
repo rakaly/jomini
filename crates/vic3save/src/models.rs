@@ -1,8 +1,7 @@
 //! The countries, states, pops, buildings and wars of a save, in an arena.
 //!
-//! A pop and a building keep only what the figures of a country need. A model
-//! takes 16 MB for an observed game of 1882, and 105 MB for a game that two
-//! people played until 1936, as the country of a player has weekly values.
+//! Pops and buildings have only some of their fields. The model takes 16 MB for
+//! an observed game in 1882, and 105 MB for a game of two players in 1936.
 //!
 //! ```no_run
 //! use arena_serde::{Arena, ArenaDeserialize};
@@ -30,18 +29,16 @@
 //! # }
 //! ```
 
-mod color;
 mod countries;
 mod economy;
 mod markets;
 mod states;
 mod wars;
 
-pub use color::Color;
 pub use countries::*;
 pub use economy::*;
 pub use markets::*;
-pub use pdx_save::SlotDatabase;
+pub use pdx_save::{Color, SlotDatabase};
 pub use states::*;
 pub use wars::*;
 
@@ -104,7 +101,7 @@ pub struct Gamestate<'bump> {
     pub wars: SlotDatabase<'bump, WarId, War<'bump>>,
     #[arena(deserialize_with = "deserialize_database")]
     pub diplomatic_plays: SlotDatabase<'bump, PlayId, DiplomaticPlay<'bump>>,
-    /// Empty in saves of older versions, such as 1.1, which have armies of another form.
+    /// Empty before the game had this kind of army, as in version 1.1.
     #[arena(
         alias = "new_combat_unit_manager",
         default,
@@ -119,9 +116,9 @@ pub struct Gamestate<'bump> {
         deserialize_with = "deserialize_database"
     )]
     pub players: SlotDatabase<'bump, PlayerId, Player<'bump>>,
-    /// Those who have played until now. It can lack one of [`players`](Self::players)
-    /// who joined a short time ago, and has all of them in an autosave of a
-    /// multiplayer game without `players`.
+    /// Everyone who has played so far. A person who just joined can be missing.
+    /// Some autosaves of multiplayer games have this list and no
+    /// [`players`](Self::players).
     #[arena(default)]
     pub previous_played: &'bump [PreviousPlayer<'bump>],
 }

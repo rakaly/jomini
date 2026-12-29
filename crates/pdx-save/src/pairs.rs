@@ -2,9 +2,8 @@ use arena_serde::{Arena, ArenaDeserialize, ArenaSeed};
 use serde::{Deserializer, de};
 use std::{fmt, marker::PhantomData};
 
-/// Collects a map, `{ a=1 b=2 }`, outside of the arena, which keeps every
-/// buffer that a growing vector leaves behind. The keys and values themselves
-/// are in the arena.
+/// Reads a map, `{ a=1 b=2 }`, to a `Vec` of pairs. The `Vec` is outside the
+/// arena, because a vector that grows in the arena leaves its old buffers there.
 pub fn collect_pairs<'bump, 'de, D, K, V>(
     deserializer: D,
     allocator: &'bump Arena,
@@ -65,17 +64,4 @@ where
 {
     let pairs = collect_pairs(deserializer, allocator)?;
     Ok(allocator.alloc_slice_fill_iter(pairs))
-}
-
-/// [`deserialize_pairs`] for a field that a save may omit.
-pub fn deserialize_pairs_opt<'bump, 'de, D, K, V>(
-    deserializer: D,
-    allocator: &'bump Arena,
-) -> Result<Option<Pairs<'bump, K, V>>, D::Error>
-where
-    D: Deserializer<'de>,
-    K: ArenaDeserialize<'bump> + 'bump,
-    V: ArenaDeserialize<'bump> + 'bump,
-{
-    deserialize_pairs(deserializer, allocator).map(Some)
 }
