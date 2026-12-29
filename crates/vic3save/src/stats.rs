@@ -58,8 +58,8 @@ pub struct Vic3CountryStats {
 
 /// The population of a country over time.
 ///
-/// Unlike the other statistics, the game can go decades without counting it. So
-/// read it with [`Vic3PopulationStats::iter`].
+/// The game can go decades without counting the people, which does not happen to
+/// the other statistics. So read it with [`Vic3PopulationStats::iter`].
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Vic3PopulationStats(pub Vic3CountryStats);
 
@@ -533,7 +533,9 @@ impl Vic3PopulationStats {
     /// The game can go decades without a count. So the last one can differ by tens
     /// of percent from the people on the date of the save.
     ///
-    /// The dates are as exact as those of [`Vic3CountryStats::iter`].
+    /// The dates are as exact as those of [`Vic3CountryStats::iter`]. They are also
+    /// years off when a player joins a country whose people were not counted for
+    /// years, as the save does not mark that gap.
     pub fn iter(&self) -> Vic3CountryStatsIter<'_> {
         self.0.iter().changes()
     }
