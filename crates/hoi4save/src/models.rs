@@ -49,9 +49,8 @@ pub struct Hoi4Save {
     pub game_unique_id: Option<String>,
 
     /// The users and their countries, as the save writes them. A country that
-    /// two users play together is here twice. Newer plaintext saves (for
-    /// example, 1.19) write `---` for every country, so use
-    /// [`Hoi4Save::players`] instead.
+    /// two users play together is here twice. A save can have `---`, the tag of
+    /// no country, in place of the country, so use [`Hoi4Save::players`] instead.
     #[jomini(default, deserialize_with = "deserialize_vec_pair")]
     pub player_countries: Vec<(CountryTag, Player)>,
 
@@ -100,9 +99,9 @@ impl Hoi4Save {
             .map(|(_, country)| country)
     }
 
-    /// Each user and the country that the user plays. Some plaintext saves hide
-    /// the countries. The country is then `None`, unless there is only one user,
-    /// who plays [`Hoi4Save::player`].
+    /// Each user and the country that the user plays. If the save does not name
+    /// the country, it is `None`, unless there is only one user, who plays
+    /// [`Hoi4Save::player`].
     pub fn players(&self) -> impl Iterator<Item = (Option<CountryTag>, &Player)> {
         let alone = self.player_countries.len() == 1;
         self.player_countries.iter().map(move |(tag, player)| {
