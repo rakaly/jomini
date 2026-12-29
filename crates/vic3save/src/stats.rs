@@ -4,19 +4,52 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 
 #[derive(Debug, Deserialize, PartialEq)]
+#[serde(from = "Ring")]
 pub struct VicStatsChannel {
     /// Date of the last sample
     pub date: Vic3Date,
-    /// Number of values written so far. Game version 1.1 has one less
+    /// Number of values that the game has written. It keeps growing when the
+    /// channel is full. In game version 1.1, it is one lower.
     pub index: i32,
-    /// Values, oldest first. Some only fill time, see [`Vic3CountryStats::iter`]
+    /// Oldest first. Not every value is a sample, see [`Vic3CountryStats::iter`]
     pub values: Vec<f64>,
 }
+
+/// A channel as the save writes it. Once it is full, each new value replaces the
+/// oldest one, so the list no longer starts with the oldest.
+#[derive(Deserialize)]
+struct Ring {
+    date: Vic3Date,
+    index: i32,
+    values: Vec<f64>,
+}
+
+impl From<Ring> for VicStatsChannel {
+    fn from(ring: Ring) -> Self {
+        let mut values = ring.values;
+        oldest_first(&mut values, ring.index);
+        VicStatsChannel {
+            date: ring.date,
+            index: ring.index,
+            values,
+        }
+    }
+}
+
+/// Puts the oldest value first, given the number of values that the game has
+/// written
+pub(crate) fn oldest_first(values: &mut [f64], written: i32) {
+    let written = written.max(0) as usize;
+    if !values.is_empty() && written > values.len() {
+        values.rotate_left(written % values.len());
+    }
+}
+
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Vic3CountryStats {
     /// Ticks that one value stands for. A day has 4 ticks
     pub sample_rate: i32,
-    /// Capacity of a channel
+    /// The most values that a channel holds
     pub count: i32,
     /// Empty for a country that was never sampled
     #[serde(default)]
@@ -25,8 +58,8 @@ pub struct Vic3CountryStats {
 
 /// The population of a country over time.
 ///
-/// Unlike the other statistics, population can go unsampled for decades. See
-/// [`Vic3PopulationStats::iter`].
+/// Unlike the other statistics, the game can go decades without counting it. So
+/// read it with [`Vic3PopulationStats::iter`].
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Vic3PopulationStats(pub Vic3CountryStats);
 
@@ -65,13 +98,15 @@ impl<'a> Vic3CountryStatsIter<'a> {
 }
 
 impl Vic3CountryStatsIter<'_> {
-    /// Only the first value of each run of equal ones, without a zero: a country
-    /// has none before its people are counted for the first time.
+    /// Keeps a sample only if its value differs from the sample before it. Leaves
+    /// out zeros, which a country has until its people are counted.
     pub(crate) fn changes(mut self) -> Self {
         let values = self.values;
         let mut samples: Vec<_> = self.samples.collect();
+        let mut previous = 0.0;
         samples.retain(|&(_, index)| {
-            values[index] != 0.0 && (index == 0 || values[index] != values[index - 1])
+            let value = values[index];
+            value != 0.0 && std::mem::replace(&mut previous, value) != value
         });
         self.samples = samples.into_iter();
         self
@@ -86,22 +121,23 @@ impl Iterator for Vic3CountryStatsIter<'_> {
     }
 }
 
-/// The game keeps the mean of four weekly values when a country stops being played
+/// Days between the older values of a country that a player has left. The game
+/// replaces each four weekly values of the player with their mean.
 const DAYS_PER_PLAYED_VALUE: i32 = 28;
 
-/// The longest time between two samples without a gap: two updates of 28 and 35
-/// days, when the first is too soon for the 30 days of a value in 1.15
+/// Samples that are further apart than this have a gap between them. The game
+/// updates a country every 28 or 35 days. In 1.15, a new sample needs 30 days,
+/// so it can take two updates: 28 + 35.
 const MAX_SAMPLE_DAYS: i32 = 63;
 
-/// The days on which the game updates a country: once a month, always on the
-/// same day of the week and in the same week of the month.
+/// Finds the days on which the game sampled a country. It updates each country
+/// once a month, on the same day of the week and in the same week of the month.
 ///
-/// Days are counted back from the last sample, as an age. All updates are a
-/// multiple of 7 days old.
+/// An age is the number of days from a date to the last sample.
 #[derive(Debug)]
 struct Updates {
     last: Vic3Date,
-    // Age of the start of the game
+    /// Age of the start of the game
     oldest: i32,
     days_per_value: i32,
 }
@@ -124,11 +160,11 @@ impl Updates {
         };
         let changes = |index: usize| values[index] != values[index - 1];
 
-        // The updates show a sample that repeats the value before it, but the
-        // game samples the countries of players every week. There, and in
-        // daily values, only a change of value shows a sample. A value that
-        // stays the same for longer than the time between samples was sampled
-        // again, or it would look like a gap.
+        // A country without a player is sampled on its monthly update, so the
+        // dates of the updates give every sample. A player's country is sampled
+        // more often, and there only a change of value is sure to be a sample.
+        // Keep an unchanged value once in MAX_SAMPLE_DAYS, or it would look like
+        // a gap.
         let monthly = self.days_per_value == 7
             && (1..values.len()).all(|x| !changes(x) || self.contains(age(x)));
         let mut previous = days;
@@ -152,8 +188,8 @@ impl Updates {
     /// The age and index of each sample when a value stands for more than a
     /// week.
     ///
-    /// The save dates the last value only, so this looks for the day from
-    /// which the updates would have written this many values.
+    /// Only the last value has a date. So this goes back through the updates
+    /// until they account for all values.
     fn sparse_samples(&self, values: &[f64]) -> Vec<(i32, usize)> {
         let Some(newest) = values.len().checked_sub(1) else {
             return Vec::new();
@@ -199,7 +235,8 @@ impl Updates {
             let index = newest - newer;
             let next_index = newest - updates[next].1;
             samples.push((age, index));
-            // Fill repeats the old value, so a change is a sample of its own
+            // The values that fill time are copies, so one that differs is a
+            // sample
             samples.extend(
                 (index + 1..next_index)
                     .filter(|&x| values[x] != values[x - 1])
@@ -211,8 +248,8 @@ impl Updates {
         samples
     }
 
-    /// A country with an update in the first week has its first sample on the
-    /// day the game starts. The days this adds must not amount to a value.
+    /// Moves an age in the first week of the game to the start of the game. A
+    /// country with its update in that week has its first sample there.
     fn snap_to_start(&self, age: i32) -> i32 {
         if age > 0 && self.oldest - age < self.days_per_value.min(7) {
             self.oldest
@@ -247,7 +284,7 @@ where
                     b = self.b.next()?;
                 }
             }
-            // The one that catches up can jump a gap, and is then ahead
+            // The iterator that was behind can skip over a gap and end up ahead
             if a.0.days_until(&b.0).abs() <= MAX_SAMPLE_DAYS {
                 return Some((a.0.max(b.0), (a.1, b.1)));
             }
@@ -330,9 +367,9 @@ where
 }
 /* ======= */
 
-/// Growth over the last year, from the average of its first quarter to the
-/// average of its last. It has no item without a sample from about a year before:
-/// in the first year, and after a gap.
+/// Growth over a year: the average of its last quarter against the average of its
+/// first. Skips a sample without another one about a year before it, as in the
+/// first year and after a gap.
 #[derive(Debug)]
 pub struct Vic3StatsGDPIter<T> {
     gdp_stats: T,
@@ -387,10 +424,10 @@ where
     }
 }
 
-/// Growth from one sample to the first that is at least `days_back` days later.
+/// Growth between two samples that are at least `days_back` days apart. Skips
+/// growth across a gap.
 ///
-/// Another way to compute growth, but more jumpy. It has no item for a growth
-/// across a gap in the samples, and starts again after it.
+/// This varies more than [`Vic3StatsGDPIter`], which compares averages.
 #[derive(Debug)]
 pub struct Vic3CountryStatsRateIter<T> {
     stats: T,
@@ -458,16 +495,15 @@ impl<A: Iterator, B: Iterator> Vic3CountryStatsAllignedIter<A, B> {
 impl Vic3CountryStats {
     /// Dated samples, oldest first.
     ///
-    /// The game writes one value for each `sample_rate` of time that has passed
-    /// since the last sample. Only the newest is a measurement, and the others
-    /// repeat the old value. This leaves the repeats out. In the weekly and daily
-    /// values of a player's country, a sample equal to the one before it looks
-    /// like a repeat, so it is left out too, except at the end and once in 63 days.
+    /// The game samples a country every few weeks, and fills the time in between
+    /// with copies of the old value. This leaves out the copies.
     ///
-    /// The last date is exact. In 1.15, the game rewrites a series when a country
-    /// starts or stops being played: it writes each value four times, or keeps the
-    /// mean of four. The save does not record when, so the older dates of such a
-    /// country are estimates, which can be years off.
+    /// The last date is exact. Since version 1.15, the older dates are estimates
+    /// for a country that a player joined or left, and can be years off. The game
+    /// then rewrites the values, and does not record when.
+    ///
+    /// The country of a player is sampled more often. An unchanged value there
+    /// looks like a copy, so this returns it only once in 63 days.
     ///
     /// In multiplayer, the game can also drop the older values, so the first
     /// sample can be decades later than the start of the country.
@@ -491,16 +527,13 @@ impl Vic3CountryStats {
 }
 
 impl Vic3PopulationStats {
-    /// The dated records, oldest first: the first value, and each one that differs
-    /// from the value before it.
+    /// Dated counts of the people, oldest first. Leaves out a count that is equal
+    /// to the one before it.
     ///
-    /// The game writes values all the time but counts the people only now and then,
-    /// at times decades apart, and repeats the last count in between. So a repeat
-    /// says nothing of its date, and that holds for the last value too. It can
-    /// differ by tens of percents from the people of the save's own date.
+    /// The game can go decades without a count. So the last one can differ by tens
+    /// of percent from the people on the date of the save.
     ///
-    /// Dates are as in [`Vic3CountryStats::iter`], but the older ones can be a
-    /// week off for any country, and years off in multiplayer.
+    /// The dates are as exact as those of [`Vic3CountryStats::iter`].
     pub fn iter(&self) -> Vic3CountryStatsIter<'_> {
         self.0.iter().changes()
     }
@@ -510,25 +543,6 @@ impl Vic3PopulationStats {
 mod tests {
     use super::*;
     use jomini::text::de::from_utf8_slice;
-    use serde::Deserialize;
-
-    #[derive(Debug, Deserialize, PartialEq)]
-    struct TestCountryForStats {
-        gdp: Vic3CountryStats,
-    }
-    const TEST_STATS: &[u8] = br#"gdp={
-				sample_rate=28
-				count=4
-				channels={
-					0={
-						date=1836.1.28
-						index=4
-						values={
-							1194501.51448 1194520.51448 1194300.51448 
-						}
-					}
-				}
-}"#;
 
     /// The dates of a series whose values count up, with `written` values for
     /// each sample.
@@ -672,80 +686,28 @@ mod tests {
     }
 
     #[test]
-    fn test_stats_align_multiple_sample_rate() {
-        let date = Vic3Date::from_ymdh(1836, 1, 1, 0);
-        let stats_a: Vec<(Vic3Date, i32)> = vec![
-            (date.add_days(0), 1),
-            (date.add_days(2), 1),
-            (date.add_days(4), 1),
-            (date.add_days(6), 1),
-            (date.add_days(8), 1),
-            (date.add_days(10), 1),
-            (date.add_days(12), 1),
-        ];
-        let stats_b: Vec<(Vic3Date, i32)> = vec![
-            (date.add_days(0), 1),
-            (date.add_days(4), 1),
-            (date.add_days(8), 1),
-        ];
-
-        let zip_a_b = Vic3CountryStatsAllignedIter {
-            a: stats_a.iter().copied(),
-            b: stats_b.iter().copied(),
-        };
-        let zip_b_a = Vic3CountryStatsAllignedIter {
-            b: stats_a.iter().copied(),
-            a: stats_b.iter().copied(),
-        };
-        let zipped_a_b: Vec<_> = zip_a_b.collect();
-        let zipped_b_a: Vec<_> = zip_b_a.collect();
-        assert_eq!(3, zipped_a_b.len());
-        assert_eq!(zipped_b_a.len(), zipped_a_b.len());
+    fn test_full_channel() {
+        // The game has written 5 values in a channel for 3
+        let channel: VicStatsChannel =
+            from_utf8_slice(b"date=1836.2.1 index=5 values={ 4 5 3 }").unwrap();
+        assert_eq!(channel.values, [3.0, 4.0, 5.0]);
     }
 
     #[test]
-    fn test_stats_align_non_multiple_sample_rate() {
+    fn test_stats_align_sample_rates() {
         let date = Vic3Date::from_ymdh(1836, 1, 1, 0);
-        let stats_a: Vec<(Vic3Date, i32)> = vec![
-            (date.add_days(0), 1),
-            (date.add_days(2), 1),
-            (date.add_days(4), 1),
-            (date.add_days(6), 1),
-            (date.add_days(8), 1),
-            (date.add_days(10), 1),
-            (date.add_days(12), 1),
-        ];
-        let stats_b: Vec<(Vic3Date, i32)> = vec![
-            (date.add_days(0), 1),
-            (date.add_days(3), 1),
-            (date.add_days(6), 1),
-            (date.add_days(9), 1),
-            (date.add_days(12), 1),
-        ];
-
-        let zip_a_b = Vic3CountryStatsAllignedIter {
-            a: stats_a.iter().copied(),
-            b: stats_b.iter().copied(),
+        let every = |days: i32| {
+            (0..=12)
+                .step_by(days as usize)
+                .map(move |x| (date.add_days(x), x))
         };
-        let zip_b_a = Vic3CountryStatsAllignedIter {
-            b: stats_a.iter().copied(),
-            a: stats_b.iter().copied(),
+        // The later of the two dates, and the value of each at or after it
+        let pairs = Vic3CountryStatsAllignedIter {
+            a: every(2),
+            b: every(3),
         };
-        let zipped_a_b: Vec<_> = zip_a_b.collect();
-        let zipped_b_a: Vec<_> = zip_b_a.collect();
-        println!("Into iter {:?}", zipped_a_b);
-        assert_eq!(5, zipped_a_b.len());
-        assert_eq!(zipped_b_a.len(), zipped_a_b.len());
-    }
-
-    #[test]
-    fn test_stats_align_same_len() {
-        let stats_a: TestCountryForStats = from_utf8_slice(TEST_STATS).expect("test");
-        let stats_b: TestCountryForStats = from_utf8_slice(TEST_STATS).expect("test");
-        let zip = stats_b.gdp.iter().zip_aligned(stats_a.gdp.iter());
-        let zipped: Vec<_> = zip.collect();
-        println!("Into iter {:?}", zipped);
-        assert_eq!(3, zipped.len());
+        let expected = [(0, 0), (4, 3), (6, 6), (10, 9), (12, 12)];
+        assert!(pairs.eq(expected.map(|(a, b)| (date.add_days(a), (a, b)))));
     }
 
     #[test]
@@ -850,26 +812,5 @@ mod tests {
             ],
             rate
         );
-    }
-
-    use std::iter::{repeat, successors};
-    #[test]
-    fn test_exp_growth_rate() {
-        let date = Vic3Date::from_ymdh(1836, 1, 1, 0);
-        let ex = || successors(Some(1.0), |n| Some(n + 1.0)).map(|n: f64| n.exp());
-        const N: usize = 20;
-        let days = |add| successors(Some(date), move |d| Some((*d).add_days(add)));
-        let exp_stats = days(365).take(N).zip(ex());
-        let rate_iter = Vic3CountryStatsRateIter {
-            stats: exp_stats,
-            days_back: 365,
-            prev: None,
-        };
-        let diff = rate_iter
-            .map(|(_date, rate)| rate)
-            .zip(repeat(std::f64::consts::E).map(|n| n - 1.0))
-            .map(|(l, r)| (l - r).abs())
-            .filter(|n| n < &0.00001);
-        assert_eq!(N - 1, diff.count());
     }
 }

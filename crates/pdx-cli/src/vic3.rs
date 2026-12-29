@@ -58,9 +58,9 @@ impl Game for Vic3 {
     }
 }
 
-/// Write one line per year: GDP in millions, GDP growth, GDP per capita,
-/// standard of living, and GDP per capita growth since the line before. The save
-/// can lack the population for decades, which leaves the per capita columns `-`.
+/// Write about one line per year: GDP in millions, GDP growth, GDP per capita,
+/// standard of living, and growth of GDP per capita since the previous line. The
+/// columns per capita are `-` if the people were not counted in the last 63 days.
 fn stats(save: &Vic3Save, out: &mut dyn Write) -> Result<()> {
     let tag = save.get_last_played_country().definition.as_ref();
     let country = save.get_country(tag).ok_or("tag to be found")?;
@@ -77,7 +77,6 @@ fn stats(save: &Vic3Save, out: &mut dyn Write) -> Result<()> {
         .zip_aligned(country.gdp.growth_rate(365))
         .flat()
     {
-        // Population has samples of its own. One from before a gap is too old
         let gdpc = population
             .range(..=date)
             .next_back()

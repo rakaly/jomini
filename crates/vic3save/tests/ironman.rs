@@ -6,7 +6,7 @@ use std::{
     sync::LazyLock,
 };
 use vic3save::{
-    BasicTokenResolver, DeserializeVic3, JominiFileKind, MeltOptions, Vic3File, Vic3Melt,
+    BasicTokenResolver, DeserializeVic3, JominiFileKind, MeltOptions, Vic3Date, Vic3File, Vic3Melt,
     savefile::Vic3Save,
 };
 
@@ -126,6 +126,13 @@ fn test_parse_ironman_slice() -> Result<(), Box<dyn Error>> {
     let save: Vic3Save = (&file).deserialize(&*TOKENS)?;
 
     assert_eq!(save.meta_data.version, String::from("1.9.2"));
+    // Its seven equal values of the first day are one count.
+    let people = &save
+        .get_last_played_country()
+        .pop_statistics
+        .trend_population;
+    let start = Vic3Date::from_ymdh(1836, 1, 1, 0);
+    assert!(people.iter().eq([(start, 15_681_769.0)]));
     Ok(())
 }
 

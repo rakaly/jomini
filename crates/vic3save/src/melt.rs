@@ -61,22 +61,21 @@ impl MeltOptions {
 #[derive(Debug, Clone, Copy)]
 enum FormatKind {
     Inactive,
-    /// Fixed-point type holds whole numbers, in this block only
+    /// Whole numbers in this block
     F64EncodeAll,
-    /// Also in the blocks inside this one
+    /// Whole numbers in this block and every block inside it
     F64EncodeNested,
-    /// Fixed-point numbers in this block and those inside it, whatever the field
+    /// Fixed-point numbers in this block and every block inside it, even in
+    /// fields that are whole numbers elsewhere
     FixedNested,
 }
 
 impl FormatKind {
-    /// The format of the number or the block that a field holds, unless it is fixed-point
+    /// How to write the 64-bit numbers of a field. `None` for the usual fixed-point.
     ///
-    /// The game has two numbers of 64 bits: a whole number, and a fixed-point number with five
-    /// decimals. A binary save gives both the same type, so only the field tells them apart. For a
-    /// new field, look in a text save that the game wrote: a whole number never has a decimal point
-    /// there. Compare many values, as a fixed-point number can be whole. The code of the game that
-    /// writes the field tells it too.
+    /// Binary saves give whole numbers and fixed-point numbers (five decimals) the same type, so
+    /// only the name of the field tells them apart. To classify a new field, check many of its
+    /// values in a text save from the game: a whole number never has a decimal point.
     #[inline]
     fn of_field(field: &str) -> Option<Self> {
         match field {
@@ -189,9 +188,9 @@ impl FormatKind {
             | "wounded_from_attrition_by_front"
             | "wounded_from_battles_by_culture"
             | "wounded_from_battles_by_front" => Some(Self::F64EncodeAll),
-            // Its `total` is a whole number, and only there
+            // Holds a `total` that is a whole number. Elsewhere, `total` is fixed-point.
             "pop_by_religion_data" => Some(Self::F64EncodeNested),
-            // Its `political_strength` is a fixed-point number, and only there
+            // Holds a `political_strength` that is fixed-point. Elsewhere, it is a whole number.
             "ig_strength" => Some(Self::FixedNested),
             _ => None,
         }
