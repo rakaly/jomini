@@ -1,4 +1,8 @@
-use crate::{Vic3Date, markets::Vic3Building, stats::Vic3CountryStats};
+use crate::{
+    Vic3Date,
+    markets::Vic3Building,
+    stats::{Vic3CountryStats, Vic3PopulationStats},
+};
 use serde::{
     Deserialize, Deserializer,
     de::{self, DeserializeOwned, Unexpected},
@@ -24,7 +28,7 @@ pub struct Vic3CountryBudget {
 
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct PopStatistics {
-    pub trend_population: Vic3CountryStats,
+    pub trend_population: Vic3PopulationStats,
 }
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Vic3Country {
@@ -148,6 +152,8 @@ pub struct Vic3Save {
     pub counters: Counters,
     pub country_manager: Vic3Manager<Vic3Country>,
     pub building_manager: Vic3Manager<Vic3Building>,
+    /// Absent from the saves of an observed game
+    #[serde(default)]
     pub previous_played: Vec<Player>,
 }
 
@@ -185,34 +191,6 @@ impl Vic3Save {
             .first()
             .map(|(_, country)| country)
             .expect("for there to be at least one country")
-    }
-
-    /// Certain binary floating point values contain a different encoding and so
-    /// this function will attempt to normalize these oddities so the same
-    /// calculations can be ran on both the binary and plaintext formats.
-    /// See "ReencodeScalar" in the melter for other affected fields
-    pub fn normalize(mut self) -> Self {
-        let countries = self
-            .country_manager
-            .database
-            .values_mut()
-            .filter_map(|c| c.as_mut());
-
-        for country in countries {
-            let channels = country
-                .pop_statistics
-                .trend_population
-                .channels
-                .values_mut();
-
-            for channel in channels {
-                for value in &mut channel.values {
-                    *value *= 100_000.0;
-                }
-            }
-        }
-
-        self
     }
 }
 
