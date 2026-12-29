@@ -55,7 +55,7 @@ impl<'de> Deserialize<'de> for Id {
 }
 
 impl Id {
-    /// `None` for 0, which the game writes for nothing
+    /// `None` for 0, which means no state or no province
     fn get<T: From<NonZeroU32>>(self) -> Option<T> {
         NonZeroU32::new(self.0).map(T::from)
     }

@@ -50,13 +50,13 @@ impl BinaryFlavor for Hoi4Flavor {
 
 /// Binary format shared by HOI4 deserialization and melting.
 ///
-/// HOI4 1.17 changed token `F32` from a four-byte fixed-point value to an
-/// eight-byte fixed-point value. This stateful format reads the game version at
-/// the start of the save and accepts either encoding. An `F32` is an error when
-/// no version came before it, as a wrong size gives wrong values without a sign.
+/// HOI4 1.17 changed the binary type `F32` from four to eight bytes. Nothing in
+/// the number itself tells its size, so this format remembers the game version
+/// from the start of the save. An `F32` before a readable version is an error,
+/// because reading the wrong size gives wrong values and no error.
 ///
-/// The `save_version` does not tell the sizes apart, because a mod can set its
-/// own: The New Order has 7 and Kaiserreich 171 where the game has 33.
+/// `save_version` is not reliable, because a mod can set its own: The New Order
+/// has 7 and Kaiserreich 171, where the game has 33.
 pub struct Hoi4BinaryFormat<R> {
     resolver: R,
     failed_resolve_strategy: FailedResolveStrategy,
@@ -65,8 +65,9 @@ pub struct Hoi4BinaryFormat<R> {
 }
 
 impl<R: TokenResolver> Hoi4BinaryFormat<R> {
-    /// Create a format that ignores a token it cannot resolve, as each version
-    /// of the game can add some.
+    /// Create a format that ignores unknown keys, because each version of the
+    /// game can add some. An unknown token in the place of a value is read as
+    /// the text `__internal_identifier_ignore`.
     pub fn new(resolver: R) -> Self {
         Self {
             resolver,

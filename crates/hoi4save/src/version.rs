@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-/// The first two numbers of the game version, which name a release
+/// The major and minor number of a game version, such as 1.18
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct GameVersion {
     major: u16,
@@ -13,8 +13,7 @@ impl GameVersion {
     }
 }
 
-/// Reads the text that a save has, `Case Green v1.18.1.0.8549 (de98)`, which is
-/// the only form of the version there
+/// Parses the version text of a save, such as `Case Green v1.18.1.0.8549 (de98)`
 impl FromStr for GameVersion {
     type Err = ();
 

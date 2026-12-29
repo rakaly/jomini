@@ -75,7 +75,6 @@ where
     let mut buffer = Vec::new();
     input.read_to_end(&mut buffer)?;
     let mut data = buffer.as_slice();
-    let mut save_version_id = false;
 
     let mut unknown_tokens = HashSet::new();
     let flavor = Hoi4Flavor;
@@ -127,9 +126,7 @@ where
                 let x = i32::from_le_bytes(*id);
                 data = rest;
 
-                if save_version_id {
-                    wtr.write_i32(x)?;
-                } else if known_number {
+                if known_number {
                     wtr.write_i32(x)?;
                     known_number = false;
                 } else if known_date {
@@ -225,10 +222,9 @@ where
                         }
                     }
 
-                    known_number =
-                        id.ends_with("seed") || matches!(id, "total" | "available" | "locked");
+                    known_number = id.ends_with("seed")
+                        || matches!(id, "total" | "available" | "locked" | "save_version");
                     known_date = id == "date";
-                    save_version_id = id == "save_version";
                     wtr.write_unquoted(id.as_bytes())?;
                 }
                 None => match options.on_failed_resolve {

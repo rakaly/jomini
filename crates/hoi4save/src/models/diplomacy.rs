@@ -19,7 +19,7 @@ pub struct Diplomacy {
 
     pub faction_join_date: Option<Hoi4Date>,
 
-    /// What the country is to its overlord. `None` for one without.
+    /// How independent the country is from its overlord. `None` without one
     pub autonomy_state: Option<AutonomyState>,
 }
 
@@ -29,16 +29,19 @@ pub struct AutonomyState {
     pub current_state: String,
 }
 
-/// The save writes each relation once, in the country that is its `first`.
+/// The wars and subjects of a country. The save writes each one only once: a war
+/// under its `first` country, and a subject under its overlord. To find all wars
+/// of a country, search all countries.
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct Relations {
-    /// The game deletes a war, with its casualties, when the war ends
+    /// The wars that are still fought. When a war ends, the game deletes it with
+    /// its casualties.
     pub wars: Vec<War>,
     pub subjects: Vec<Subject>,
 }
 
-/// Two countries at war with each other. The save has no war with sides and a
-/// name.
+/// A war between two countries. The save has no larger wars, so a world war is
+/// many of these.
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct War {
     pub first: CountryTag,
@@ -74,11 +77,10 @@ pub struct Subject {
     pub overlord: CountryTag,
     #[jomini(alias = "second")]
     pub subject: CountryTag,
-    pub start_date: Hoi4Date,
 }
 
-/// A country has a relation with most other countries. Only few are a war or
-/// a subject.
+/// Keeps only the wars and subjects. A country has a relation with most other
+/// countries, and few of them are either.
 fn deserialize_relations<'de, D>(deserializer: D) -> Result<Relations, D::Error>
 where
     D: Deserializer<'de>,

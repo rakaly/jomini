@@ -26,9 +26,10 @@ pub struct Division {
     pub army_manpower: ArmyManpower,
 }
 
-/// Men of all nationalities
+/// The number of men in a division, all nationalities together
 #[derive(JominiDeserialize, Debug, Default, Clone, Serialize)]
 pub struct ArmyManpower {
+    /// The men in the division now
     #[jomini(
         default,
         alias = "army_manpower_value",
@@ -86,6 +87,7 @@ pub struct Ship {
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct AirWing {
+    /// The country that owns the wing
     pub tag: CountryTag,
 
     /// The number of planes

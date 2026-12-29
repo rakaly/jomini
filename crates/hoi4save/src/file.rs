@@ -61,8 +61,8 @@ impl Hoi4File {
         Self::from_reader(file)
     }
 
-    /// Parse a HOI4 file from a stream, so that the save never needs to be in
-    /// memory as a whole
+    /// Parse a HOI4 file from a reader. The save is read in parts, so it is never
+    /// in memory as a whole.
     pub fn from_reader<R: Read>(mut reader: R) -> Result<Hoi4FsFile<R>, Hoi4Error> {
         let mut header = [0u8; TXT_HEADER.len()];
         reader.read_exact(&mut header)?;
@@ -192,7 +192,9 @@ impl<R: Read> Hoi4FsFile<R> {
         self.parse(resolver)
     }
 
-    /// Read the save as another model, such as one of only a few fields
+    /// Deserialize the save into your own type, such as one with only a few
+    /// fields. This reads to the end of the file, so open it again to read it a
+    /// second time.
     pub fn parse<T, RES>(&mut self, resolver: RES) -> Result<T, Hoi4Error>
     where
         RES: TokenResolver,
@@ -208,8 +210,9 @@ impl<R: Read> Hoi4FsFile<R> {
         }
     }
 
-    /// Read the variables of one country, which [`Hoi4Save`] leaves out.
-    /// `None` when no country has the tag.
+    /// Read the variables of one country, which [`Hoi4Save`] leaves out. `None`
+    /// when no country has the tag. This reads to the end of the file, so open
+    /// it again to read it a second time.
     pub fn parse_variables<RES>(
         &mut self,
         tag: CountryTag,

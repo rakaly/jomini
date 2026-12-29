@@ -6,11 +6,12 @@ use std::fmt;
 /// What the game records for a country every 14 days
 #[derive(Debug, Clone, Serialize)]
 pub struct CountryReports {
-    /// Up to three years of complete 14-day periods, oldest first. The dates
-    /// differ between countries, and end early for a country that is gone.
+    /// One report for each complete period, oldest first, for up to three
+    /// years. Countries have different report dates. A country that no longer
+    /// exists gets no new reports.
     pub factories: Vec<FactoryReport>,
 
-    /// The equipment made since the start of the game
+    /// The equipment made since the start of the campaign
     pub equipment_production: EquipmentProduction,
 }
 
@@ -19,14 +20,14 @@ pub struct FactoryReport {
     /// The end of the period
     pub date: Hoi4Date,
 
-    /// The average number of factories available to the country, which is not
-    /// the number in the states that it controls. Those in occupied states
-    /// count only in part, those that work for exports do not count, and
+    /// The average number of factories that the country could use in the
+    /// period. This differs from the factories in its states: occupied states
+    /// count only in part, factories that work for exports do not count, and
     /// trade and subjects add some.
     pub factories: u32,
 }
 
-/// Pieces of equipment
+/// The number of pieces made, by type of equipment
 #[derive(JominiDeserialize, Debug, Default, Clone, Serialize)]
 pub struct EquipmentProduction {
     /// Tanks of all kinds
@@ -53,8 +54,8 @@ impl<'de> Deserialize<'de> for CountryReports {
     {
         #[derive(JominiDeserialize)]
         struct Reports {
-            /// The slot that the game writes now. It holds running sums, and
-            /// the slot after it is the oldest one.
+            /// The slot of the current period, which is not complete. The log
+            /// is a ring, so the slot after it is the oldest.
             #[jomini(default)]
             index: usize,
             /// The end of the last complete period

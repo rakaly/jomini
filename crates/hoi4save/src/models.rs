@@ -27,7 +27,9 @@ pub use variables::*;
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct Hoi4Save {
-    pub player: Option<String>,
+    /// The country of the user who saved the game
+    #[jomini(default, deserialize_with = "empty_tag_is_none")]
+    pub player: Option<CountryTag>,
     pub date: Hoi4Date,
 
     /// The game version that wrote the save (eg: "Operation Postern
@@ -43,12 +45,13 @@ pub struct Hoi4Save {
     #[jomini(default)]
     pub mods: Vec<String>,
 
-    /// Shared by all saves of a campaign
+    /// The id of the campaign. All its saves have the same one.
     pub game_unique_id: Option<String>,
 
-    /// One entry for each user, so a country that two users play together is
-    /// here twice. Newer plaintext saves (for example, 1.19) write the tag
-    /// `---`. [`Hoi4Save::players`] resolves it.
+    /// The users and their countries, as the save writes them. A country that
+    /// two users play together is here twice. Newer plaintext saves (for
+    /// example, 1.19) write `---` for every country, so use
+    /// [`Hoi4Save::players`] instead.
     #[jomini(default, deserialize_with = "deserialize_vec_pair")]
     pub player_countries: Vec<(CountryTag, Player)>,
 
@@ -97,14 +100,14 @@ impl Hoi4Save {
             .map(|(_, country)| country)
     }
 
-    /// The users and the countries that they play. The country is `None` when
-    /// a plaintext save with several users hides it.
+    /// Each user and the country that the user plays. The country is `None`
+    /// when it is unknown: some plaintext saves hide the countries, and then
+    /// only that of a user who plays alone is known.
     pub fn players(&self) -> impl Iterator<Item = (Option<CountryTag>, &Player)> {
         let alone = self.player_countries.len() == 1;
-        let saved_by = self.player.as_deref().and_then(|x| x.parse().ok());
         self.player_countries.iter().map(move |(tag, player)| {
             let tag = match tag.as_str() {
-                "---" => saved_by.filter(|_| alone),
+                "---" => self.player.filter(|_| alone),
                 _ => Some(*tag),
             };
             (tag, player)
@@ -114,8 +117,9 @@ impl Hoi4Save {
 
 #[derive(JominiDeserialize, Debug, Default, Clone, Serialize)]
 pub struct Weather {
-    /// All provinces, sea and land. They tell which map the save has, unlike
-    /// the keys of [`Hoi4Save::provinces`].
+    /// All provinces of the map: land, sea and lakes. Compare them with the game
+    /// files to find out whether a save uses the same map. The keys of
+    /// [`Hoi4Save::provinces`] cannot tell, as newer saves leave some out.
     #[jomini(default, deserialize_with = "deserialize_id_keys")]
     pub provinces: Vec<ProvinceId>,
 }
@@ -127,28 +131,28 @@ pub struct Player {
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct Faction {
-    /// `None` when the template gives the name, as for the Axis of newer saves
-    /// (for example, 1.17)
+    /// `None` when the faction has the name of its template, as most factions
+    /// of the mod Kaiserreich do
     #[jomini(default, deserialize_with = "empty_string_is_none")]
     pub name: Option<String>,
 
     /// The key of its template in the game files, such as
-    /// `faction_template_axis`. `None` in older saves (for example, 1.16)
+    /// `faction_template_reichspakt`. `None` before version 1.17
     #[jomini(default)]
     pub template: Option<String>,
 
-    /// `None` in older saves (for example, 1.16)
+    /// `None` before version 1.17
     #[jomini(default)]
     pub color: Option<[u8; 3]>,
 
-    /// The one that leads it is the first.
+    /// The leader of the faction comes first.
     #[jomini(default)]
     pub members: Vec<CountryTag>,
 }
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct State {
-    /// `None` when it has the name of the game files
+    /// `None` when the state still has its name from the game files
     #[jomini(default, deserialize_with = "empty_string_is_none")]
     pub name: Option<String>,
 
@@ -181,15 +185,12 @@ pub struct Building {
     /// Includes the damaged levels
     #[jomini(default, deserialize_with = "deserialize_level")]
     pub level: u32,
-
-    /// `None` when the state has no such building, and in older saves (for
-    /// example, 1.10)
-    pub healthy_levels: Option<u32>,
 }
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct Province {
-    /// The name of the city. `None` when it has that of the game files.
+    /// The name of the city in the province. `None` when it still has its name
+    /// from the game files
     #[jomini(default, deserialize_with = "empty_string_is_none")]
     pub name: Option<String>,
 

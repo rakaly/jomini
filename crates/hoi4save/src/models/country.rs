@@ -31,8 +31,8 @@ pub struct Country {
     #[jomini(default, deserialize_with = "deserialize_id")]
     pub capital: Option<StateId>,
 
-    /// The state with the capital at the start. `capital` moves when the enemy
-    /// takes it.
+    /// The state with the capital at the start of the campaign. `capital`
+    /// changes when an enemy takes that state.
     #[jomini(default, deserialize_with = "deserialize_id")]
     pub original_capital: Option<StateId>,
 
@@ -63,11 +63,6 @@ pub struct Politics {
     /// The ideology group of the party that rules the country (eg: fascism)
     #[jomini(default)]
     pub ruling_party: Option<String>,
-
-    /// The laws, together with the advisers, companies, and national spirits.
-    /// The game files tell which is which.
-    #[jomini(default)]
-    pub ideas: Vec<String>,
 }
 
 #[derive(JominiDeserialize, Debug, Default, Clone, Serialize)]
@@ -80,8 +75,8 @@ pub struct Production {
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct ProductionLine {
-    /// Empty in older saves (for example, 1.10), which do not write what a
-    /// line lacks.
+    /// The resources that the line is short of. Empty in older saves (for
+    /// example, 1.10), which record only what a line uses.
     #[jomini(default, deserialize_with = "deserialize_line_resources")]
     pub resources: Vec<LineResource>,
 }
@@ -94,29 +89,32 @@ pub struct LineResource {
     pub need: f64,
 }
 
-/// A line has three slots, `{ { resource=steel need=2 } { } { } }`, and leaves
-/// some unused. Older saves write `{ steel=20 }` or `{ steel={ 20 0 } }`, which
-/// do not say what the line lacks.
+/// Newer saves write three slots, of which some are empty:
+/// `{ { resource=steel need=2 } { } { } }`. Older saves write what the line
+/// uses, `{ steel=20 }` or `{ steel={ 20 0 } }`, and this skips it.
 fn deserialize_line_resources<'de, D>(deserializer: D) -> Result<Vec<LineResource>, D::Error>
 where
     D: Deserializer<'de>,
 {
     match deserializer.deserialize_any(ItemVisitor)? {
         Item::Resources(resources) => Ok(resources),
-        Item::Name(_) | Item::Number => Ok(Vec::new()),
+        Item::ResourceKey | Item::NeedKey | Item::Other => Ok(Vec::new()),
     }
 }
 
-/// The resources of a line, one of its slots, or a name or number in it
+/// Anything inside the resources of a line. A binary save starts a list and a
+/// map in the same way, so one type has to read them all.
 enum Item {
+    /// A slot, or a list of them
     Resources(Vec<LineResource>),
-    Name(String),
-    Number,
+    ResourceKey,
+    NeedKey,
+    /// Another key, or a number
+    Other,
 }
 
 impl<'de> Deserialize<'de> for Item {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // A binary save does not tell a slot from a list
         deserializer.deserialize_map(ItemVisitor)
     }
 }
@@ -145,21 +143,25 @@ impl<'de> de::Visitor<'de> for ItemVisitor {
         let mut need = 0.0;
         while let Some(key) = map.next_key()? {
             match key {
-                Item::Name(x) if x == "resource" => resource = Some(map.next_value()?),
-                Item::Name(x) if x == "need" => need = map.next_value()?,
-                _ => drop(map.next_value::<de::IgnoredAny>()?),
+                Item::ResourceKey => resource = Some(map.next_value()?),
+                Item::NeedKey => need = map.next_value()?,
+                Item::Resources(_) | Item::Other => drop(map.next_value::<de::IgnoredAny>()?),
             }
         }
         let resource = resource.map(|resource| LineResource { resource, need });
         Ok(Item::Resources(resource.into_iter().collect()))
     }
 
-    fn visit_str<E>(self, name: &str) -> Result<Item, E> {
-        Ok(Item::Name(name.to_string()))
+    fn visit_str<E>(self, key: &str) -> Result<Item, E> {
+        Ok(match key {
+            "resource" => Item::ResourceKey,
+            "need" => Item::NeedKey,
+            _ => Item::Other,
+        })
     }
 
     fn visit_f64<E>(self, _: f64) -> Result<Item, E> {
-        Ok(Item::Number)
+        Ok(Item::Other)
     }
 }
 

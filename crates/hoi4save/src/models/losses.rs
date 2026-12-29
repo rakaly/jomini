@@ -25,7 +25,7 @@ pub struct ConvoyLosses {
     pub convoys: Vec<SunkConvoys>,
 }
 
-/// The convoys that one country sank of another one in one month
+/// The convoys of `owner` that `killer_country` sank in one month
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct SunkConvoys {
     pub month: Month,
@@ -43,7 +43,7 @@ pub struct SunkConvoys {
 /// A month of a year. The save writes it as the number of months since year 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct Month {
-    pub year: u16,
+    pub year: i16,
     /// 1 for January
     pub month: u8,
 }
@@ -55,7 +55,7 @@ impl<'de> Deserialize<'de> for Month {
     {
         let months = u16::deserialize(deserializer)?;
         Ok(Month {
-            year: months / 12,
+            year: (months / 12) as i16,
             month: (months % 12) as u8 + 1,
         })
     }

@@ -5,24 +5,26 @@ use std::fmt;
 /// A variable that the scripts of the game or of a mod set for a country
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Variable {
-    /// Each value of an array is a variable of its own, such as
-    /// `ger_war_targets_array^3`, and `^num` is how many there are.
+    /// The save writes an array as one variable for each value, `name^0`,
+    /// `name^1` and so on, and its length as `name^num`.
     pub name: String,
     pub value: VariableValue,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum VariableValue {
-    /// A state, a country or another target is a number too.
+    /// Also a reference to a state or a country, which the save writes as a
+    /// number
     Number(f64),
-    /// Only `random` of newer saves
+    /// In all known saves, only the variable `random` of version 1.17 and later
     List(Vec<f64>),
 }
 
-/// The variables of one country, in the order of the save. A mod can have more
-/// than a million in all, so [`Country`](super::Country) leaves them out.
+/// Reads the variables of one country, in the order of the save, and skips the
+/// rest of the save. `None` when no country has the tag.
 ///
-/// It is read from the save as a whole. `None` when no country has the tag.
+/// [`Country`](super::Country) has no variables, because a mod can set more than
+/// a million of them.
 pub(crate) struct CountryVariables(pub CountryTag);
 
 impl<'de> de::DeserializeSeed<'de> for CountryVariables {
@@ -40,11 +42,13 @@ impl<'de> de::DeserializeSeed<'de> for CountryVariables {
             },
         };
         let country = deserializer.deserialize_struct("Hoi4Save", &["countries"], countries)?;
-        Ok(country.flatten().map(Option::unwrap_or_default))
+        let country = country.ok_or_else(|| de::Error::missing_field("countries"))?;
+        Ok(country.map(Option::unwrap_or_default))
     }
 }
 
-/// The value of one key, or `None` without it
+/// Reads the value of one key of a map and skips the others. `None` when the key
+/// is missing.
 #[derive(Clone, Copy)]
 struct Field<'a, S> {
     name: &'a str,
@@ -76,11 +80,6 @@ impl<'de, S: de::DeserializeSeed<'de> + Copy> de::Visitor<'de> for Field<'_, S> 
             }
         }
         Ok(found)
-    }
-
-    /// An empty block
-    fn visit_seq<A: de::SeqAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
-        Ok(None)
     }
 }
 
@@ -150,18 +149,6 @@ impl<'de> Deserialize<'de> for VariableValue {
 
             fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E> {
                 Ok(VariableValue::Number(v.into()))
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
-                Ok(VariableValue::Number(v as f64))
-            }
-
-            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E> {
-                Ok(VariableValue::Number(v.into()))
-            }
-
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
-                Ok(VariableValue::Number(v as f64))
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
