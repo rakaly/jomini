@@ -192,6 +192,7 @@ fn test_hoi4_1_19_text_map_data() -> Result<(), Box<dyn Error>> {
         (98255, 339037)
     );
     assert_eq!(war.first_score.captured_provinces.len(), 41);
+    assert_eq!(war.second_score.captured_provinces.len(), 4);
     assert!(relations.subjects.iter().any(|x| x.subject.is(b"MAN")));
     assert_eq!(
         manchukuo
@@ -593,13 +594,23 @@ provinces={ 6={ name="" victory_points=1 } }
     assert!(parsed.players().map(|(tag, _)| tag).eq([None, None]));
     let factions = parsed.factions.iter();
     let factions: Vec<_> = factions
-        .map(|x| (x.name.as_deref(), x.template.as_deref()))
+        .map(|x| {
+            (
+                x.name.as_deref(),
+                x.template.as_deref(),
+                x.members[0].as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         factions,
         [
-            (Some("Nordic Council"), Some("faction_template_generic")),
-            (None, Some("faction_template_reichspakt")),
+            (
+                Some("Nordic Council"),
+                Some("faction_template_generic"),
+                "SCA"
+            ),
+            (None, Some("faction_template_reichspakt"), "GER"),
         ]
     );
     let capital = parsed.country("SCA".parse()?).unwrap().capital;

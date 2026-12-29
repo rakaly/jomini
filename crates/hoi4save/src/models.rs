@@ -100,9 +100,9 @@ impl Hoi4Save {
             .map(|(_, country)| country)
     }
 
-    /// Each user and the country that the user plays. The country is `None`
-    /// when it is unknown: some plaintext saves hide the countries, and then
-    /// only that of a user who plays alone is known.
+    /// Each user and the country that the user plays. Some plaintext saves hide
+    /// the countries. The country is then `None`, unless there is only one user,
+    /// who plays [`Hoi4Save::player`].
     pub fn players(&self) -> impl Iterator<Item = (Option<CountryTag>, &Player)> {
         let alone = self.player_countries.len() == 1;
         self.player_countries.iter().map(move |(tag, player)| {

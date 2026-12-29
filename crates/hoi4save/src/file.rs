@@ -61,8 +61,8 @@ impl Hoi4File {
         Self::from_reader(file)
     }
 
-    /// Parse a HOI4 file from a reader. The save is read in parts, so it is never
-    /// in memory as a whole.
+    /// Parse a HOI4 file from a reader. Deserialization reads the save in parts,
+    /// so it is never in memory as a whole. Melting a binary save loads all of it.
     pub fn from_reader<R: Read>(mut reader: R) -> Result<Hoi4FsFile<R>, Hoi4Error> {
         let mut header = [0u8; TXT_HEADER.len()];
         reader.read_exact(&mut header)?;

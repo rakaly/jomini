@@ -19,7 +19,8 @@ pub struct Diplomacy {
 
     pub faction_join_date: Option<Hoi4Date>,
 
-    /// How independent the country is from its overlord. `None` without one
+    /// How independent the country is from its overlord. `None` when it
+    /// has no overlord.
     pub autonomy_state: Option<AutonomyState>,
 }
 
@@ -80,7 +81,7 @@ pub struct Subject {
 }
 
 /// Keeps only the wars and subjects. A country has a relation with most other
-/// countries, and few of them are either.
+/// countries, and most relations are neither.
 fn deserialize_relations<'de, D>(deserializer: D) -> Result<Relations, D::Error>
 where
     D: Deserializer<'de>,

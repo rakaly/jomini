@@ -75,8 +75,8 @@ pub struct Production {
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct ProductionLine {
-    /// The resources that the line is short of. Empty in older saves (for
-    /// example, 1.10), which record only what a line uses.
+    /// The resources that the line uses, and how much of each it lacks. Empty in
+    /// older saves (for example, 1.10), which record only what a line uses.
     #[jomini(default, deserialize_with = "deserialize_line_resources")]
     pub resources: Vec<LineResource>,
 }
@@ -85,7 +85,8 @@ pub struct ProductionLine {
 pub struct LineResource {
     pub resource: String,
 
-    /// The units that the line lacks, not the units that it uses
+    /// The units that the line lacks, not the units that it uses. 0 when it has
+    /// enough.
     pub need: f64,
 }
 

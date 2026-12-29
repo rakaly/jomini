@@ -5,32 +5,29 @@
 HOI4 Save is a library to ergonomically work with Hearts of Iron IV saves (plaintext + binary).
 
 ```rust
+use hoi4save::{Encoding, Hoi4File};
 use std::collections::HashMap;
-use hoi4save::{Hoi4File, Encoding, models::Hoi4Save};
+
 let data = std::fs::read("assets/saves/1.10-normal-text.hoi4")?;
 let file = Hoi4File::from_slice(&data)?;
-let parsed_file = file.parse()?;
-let resolver = HashMap::<u16, &str>::new();
-let save: Hoi4Save = parsed_file.deserializer().build(&resolver)?;
 assert_eq!(file.encoding(), Encoding::Plaintext);
-assert_eq!(save.player.as_deref(), Some("FRA"));
+
+let resolver = HashMap::<u16, &str>::new();
+let save = file.parse_save(&resolver)?;
+assert_eq!(save.player, Some("FRA".parse()?));
 ```
 
-The HOI4 binary format can be converted to plaintext
+A binary save can be converted to plaintext
 
 ```rust
+use hoi4save::{Hoi4File, MeltOptions};
 use std::collections::HashMap;
-use hoi4save::Hoi4File;
 
 let data = std::fs::read("assets/saves/1.10-ironman.hoi4")?;
 let file = Hoi4File::from_slice(&data)?;
-let parsed_file = file.parse()?;
-let binary = parsed_file.as_binary().unwrap();
 let resolver = HashMap::<u16, &str>::new();
-let out = binary
-    .melter()
-    .on_failed_resolve(hoi4save::FailedResolveStrategy::Stringify)
-    .melt(&resolver)?;
+let mut out = Vec::new();
+file.melt(MeltOptions::new(), &resolver, &mut out)?;
 ```
 
 ## Binary Saves
