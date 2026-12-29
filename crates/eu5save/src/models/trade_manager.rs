@@ -51,7 +51,7 @@ impl TradeId {
 #[derive(Debug, ArenaDeserialize, PartialEq)]
 pub struct TradeEntry<'bump> {
     /// The country that trades, since 1.4. Earlier versions record it in
-    /// [`TradePath::country`], so use [`TradePathDatabase::trader`].
+    /// [`TradePath::country`], so use [`TradePathManager::trader`].
     #[arena(alias = "trade_owner")]
     pub owner: Option<CountryId>,
     /// The markets that the good moves between.
@@ -82,14 +82,16 @@ pub struct TradePathManager<'bump> {
     pub database: TradePathDatabase<'bump>,
 }
 
-pub type TradePathDatabase<'bump> = SlotDatabase<'bump, TradePathId, TradePath>;
-
-impl TradePathDatabase<'_> {
+impl TradePathManager<'_> {
     /// The country that trades, in a save of any version.
     pub fn trader(&self, trade: &TradeEntry) -> Option<CountryId> {
-        trade.owner.or_else(|| self.get(trade.path?)?.country)
+        trade
+            .owner
+            .or_else(|| self.database.get(trade.path?)?.country)
     }
 }
+
+pub type TradePathDatabase<'bump> = SlotDatabase<'bump, TradePathId, TradePath>;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Default, ArenaDeserialize,
@@ -123,7 +125,7 @@ pub struct TradePath {
     pub to: MarketId,
     /// The country that has all trades on the path. `None` since 1.4, where
     /// countries share a path and [`TradeEntry::owner`] has the country. See
-    /// [`TradePathDatabase::trader`].
+    /// [`TradePathManager::trader`].
     pub country: Option<CountryId>,
 }
 

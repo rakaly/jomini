@@ -1,5 +1,5 @@
-use super::{Maybe, collect_pairs};
-use arena_serde::ArenaDeserialize;
+use crate::{Maybe, collect_pairs};
+use arena_serde::{Arena, ArenaDeserialize};
 use serde::Deserializer;
 
 /// A database, `{ 0={ ... } 1=none }`, whose entries can be found by ID. The
@@ -61,7 +61,7 @@ where
 {
     fn deserialize_in_arena<'de, D>(
         deserializer: D,
-        allocator: &'bump arena_serde::Arena,
+        allocator: &'bump Arena,
     ) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -82,7 +82,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{BStr, TradePathId};
     use jomini::{TextDeserializer, Utf8Encoding};
 
     /// Slot 2 is free, slot 3 is missing, and slot 4 holds a second entry.
@@ -92,29 +91,20 @@ mod tests {
             "0=a 1=b 2=none 16777220=e 5=f",
             "5=f 16777220=e 0=a 2=none 1=b",
         ] {
-            let arena = arena_serde::Arena::new();
+            let arena = Arena::new();
             let mut deserializer =
                 TextDeserializer::from_slice(data.as_bytes(), Utf8Encoding::new());
-            let database: SlotDatabase<TradePathId, BStr> =
+            let database: SlotDatabase<u32, &str> =
                 SlotDatabase::deserialize_in_arena(&mut deserializer, &arena).unwrap();
-            let get = |id| database.get(TradePathId::new(id)).map(|x| x.to_str());
             for (id, value) in [(0, "a"), (1, "b"), (16777220, "e"), (5, "f")] {
-                assert_eq!(get(id), Some(value), "{id}");
+                assert_eq!(database.get(id), Some(&value), "{id}");
             }
             for id in [2, 3, 4, 6, 33554436, 16777221] {
-                assert_eq!(get(id), None, "{id}");
+                assert_eq!(database.get(id), None, "{id}");
             }
-            let entries: Vec<_> = database
-                .iter()
-                .map(|(id, value)| (id.value(), value.to_str()))
-                .collect();
+            let entries: Vec<_> = database.iter().map(|(id, value)| (id, *value)).collect();
             assert_eq!(entries, [(0, "a"), (1, "b"), (16777220, "e"), (5, "f")]);
-            assert!(
-                database
-                    .values()
-                    .map(|x| x.to_str())
-                    .eq(["a", "b", "e", "f"])
-            );
+            assert!(database.values().eq(&["a", "b", "e", "f"]));
         }
     }
 }

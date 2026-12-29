@@ -21,6 +21,7 @@ zstd_rust = ["jomini/zstd_rust"]
 arena-serde = { path = "../arena-serde" }
 bumpalo = { workspace = true }
 jomini = { workspace = true, features = ["envelope"] }
+pdx-save = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tsify = { workspace = true, optional = true }

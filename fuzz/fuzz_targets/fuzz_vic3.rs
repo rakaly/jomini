@@ -1,7 +1,11 @@
 #![no_main]
+use arena_serde::{Arena, ArenaDeserialize};
 use libfuzzer_sys::fuzz_target;
 use std::sync::LazyLock;
-use vic3save::{BasicTokenResolver, DeserializeVic3, Vic3Melt, savefile::Vic3Save};
+use vic3save::{
+    BasicTokenResolver, DeserializeVic3, SaveContentKind, Vic3BinaryDeserialization, Vic3Melt,
+    models::Gamestate, savefile::Vic3Save,
+};
 
 static TOKENS: LazyLock<BasicTokenResolver> = LazyLock::new(|| {
     let file_data = pdx_fixtures::tokens("vic3");
@@ -17,6 +21,15 @@ fn run(data: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 
     // Try to deserialize the save
     let _: Result<Vic3Save, _> = (&file).deserialize(&*TOKENS);
+    let arena = Arena::new();
+    match file.gamestate()? {
+        SaveContentKind::Text(mut txt) => {
+            let _ = Gamestate::deserialize_in_arena(&mut txt.deserializer(), &arena);
+        }
+        SaveContentKind::Binary(mut bin) => {
+            let _ = Gamestate::deserialize_in_arena(&mut bin.deserializer(&*TOKENS), &arena);
+        }
+    }
 
     Ok(())
 }

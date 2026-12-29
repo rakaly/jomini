@@ -5,10 +5,9 @@ use std::fmt;
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub struct Color(pub [u8; 3]);
 
+/// Gray, the color of land without an owner
 impl Default for Color {
     fn default() -> Self {
-        // Default to the "unowned" color so that an unowned location will use
-        // country id 0's color (gray)
         Color([128, 128, 128])
     }
 }
@@ -26,13 +25,13 @@ impl<'de> de::Visitor<'de> for ColorVisitor {
     where
         A: de::SeqAccess<'de>,
     {
-        // A binary color arrives with its channel count known. Some fields,
-        // such as `color3`, hold a fourth alpha channel that the map ignores.
+        // A binary color arrives with its channel count known. It can have a
+        // fourth channel for alpha, as `color3` of EU5 does.
         if matches!(seq.size_hint(), Some(3) | Some(4)) {
             let arr = <[u8; 3]>::deserialize(SeqAccessDeserializer::new(seq))?;
             Ok(Color(arr))
         } else {
-            // Otherwise it will be a two element tuple of color=rgb { 100 200, 50 }
+            // A text color is a header and its channels, `rgb { 100 200 50 }`
             let (_ignored, arr) =
                 <(de::IgnoredAny, [u8; 3])>::deserialize(SeqAccessDeserializer::new(seq))?;
             Ok(Color(arr))
