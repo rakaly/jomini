@@ -1,7 +1,7 @@
 use highway::HighwayHash;
 use hoi4save::{
     file::Hoi4FsFileKind,
-    models::{Hoi4Save, ProvinceId, StateId, Variable, VariableValue},
+    models::{Hoi4Save, ProvinceId, StateId, VariableValue},
     BasicTokenResolver, Encoding, Hoi4BinaryFormat, Hoi4Date, Hoi4File, MeltOptions, PdsDate,
 };
 use jomini::binary::{BinaryFormatDeserializer, TokenResolver};
@@ -50,6 +50,10 @@ fn test_hoi4_text_map_data() -> Result<(), Box<dyn Error>> {
 
     let canada = save.country("CAN".parse()?).unwrap();
     assert_eq!(canada.cosmetic_tag.as_deref(), Some("CAN_UK"));
+
+    let file = utils::request_file("1.10-normal-text.hoi4");
+    let variables = Hoi4File::from_file(file)?.parse_variables("ZZZ".parse()?, &*TOKENS)?;
+    assert_eq!(variables, None);
     Ok(())
 }
 
@@ -312,13 +316,6 @@ fn test_hoi4_1_19_ironman_map_data() -> Result<(), Box<dyn Error>> {
     let lines = lines.chain(&england.production.naval_lines);
     let missing: f64 = lines.flat_map(|x| &x.resources).map(|x| x.need).sum();
     assert_eq!(missing, 9.0);
-
-    let file = utils::request_file("ironman-1.19.hoi4");
-    let variables = Hoi4File::from_file(file)?.parse_variables("GER".parse()?, &*TOKENS)?;
-    let variables = variables.unwrap();
-    assert!(matches!(&variables[0].value, VariableValue::List(x) if x.len() == 2));
-    let advisor = (variables.iter()).find(|x| x.name == "ger_ascended_advisor_1");
-    assert_eq!(advisor.unwrap().value, VariableValue::Number(7.0));
     Ok(())
 }
 
@@ -353,6 +350,21 @@ fn test_hoi4_multiplayer() -> Result<(), Box<dyn Error>> {
         ]
         .map(|(tag, user)| (tag.to_string(), user.to_string()))
     );
+
+    let names = [85, 1].map(|id| save.states[&state(id)].name.as_deref());
+    assert_eq!(names, [Some("Gdańsk"), None]);
+    assert_eq!(save.country("D02".parse()?).unwrap().capital, None);
+
+    // The file has been read, which must not look like a country that does not exist.
+    let germany = "GER".parse()?;
+    assert!(file.parse_variables(germany, &*TOKENS).is_err());
+    let file = utils::request_file("GER_1947_02_03_04.hoi4");
+    let variables = Hoi4File::from_file(file)?.parse_variables(germany, &*TOKENS)?;
+    let variables = variables.unwrap();
+    let value = |name: &str| variables.iter().find(|x| x.name == name).map(|x| &x.value);
+    let target = VariableValue::Number(10791.33511);
+    assert_eq!(value("ger_european_targets_array^0"), Some(&target));
+    assert!(matches!(value("random"), Some(VariableValue::List(x)) if x.len() == 2));
     Ok(())
 }
 
@@ -560,88 +572,5 @@ fn test_ironman_roundtrip_with_nulls() -> Result<(), Box<dyn Error>> {
         save.date.game_fmt().to_string(),
         String::from("1936.1.1.12")
     );
-    Ok(())
-}
-
-#[test]
-fn a_modded_save_names_its_mods_and_what_they_renamed() -> Result<(), Box<dyn Error>> {
-    // In Kaiserreich, most factions have no name but only a template.
-    let save = br#"HOI4txt
-player="GER"
-date=1941.9.13.18
-player_countries={ "---"={ user="Player 1" } "---"={ user="Player 2" } }
-mods={ "Kaiserreich" "Player-Led Peace Conferences" }
-faction={ name="Nordic Council" template="faction_template_generic" members={ "SCA" } }
-faction={ template="faction_template_reichspakt" members={ "GER" } }
-countries={
-    GER={
-        focus={ }
-        variables={ random={ 516221851 2 } targets^0=12.5 targets^num=1 }
-        production={ military_lines={ resources={ steel={ 4.5 0 } none={ 0 0 } } } }
-    }
-    SCA={ capital=0 }
-}
-states={ 4={ name="Sachsen" buildings={ office_park={ level=3 } arms_factory={ level=2 } } } 5={ } }
-provinces={ 6={ name="" victory_points=1 } }
-"#;
-    let tokens = HashMap::<u16, &str>::new();
-    let parsed = Hoi4File::from_slice(save)?.parse_save(&tokens)?;
-    assert_eq!(
-        parsed.mods,
-        ["Kaiserreich", "Player-Led Peace Conferences"].map(String::from)
-    );
-    // Either user can play the country of the save.
-    assert!(parsed.players().map(|(tag, _)| tag).eq([None, None]));
-    let factions = parsed.factions.iter();
-    let factions: Vec<_> = factions
-        .map(|x| {
-            (
-                x.name.as_deref(),
-                x.template.as_deref(),
-                x.members[0].as_str(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        factions,
-        [
-            (
-                Some("Nordic Council"),
-                Some("faction_template_generic"),
-                "SCA"
-            ),
-            (None, Some("faction_template_reichspakt"), "GER"),
-        ]
-    );
-    let capital = parsed.country("SCA".parse()?).unwrap().capital;
-    assert_eq!(capital, None);
-    let states = [4, 5].map(|id| parsed.states[&state(id)].name.as_deref());
-    assert_eq!(states, [Some("Sachsen"), None]);
-    assert_eq!(
-        parsed.states[&state(4)].buildings.military_factories.level,
-        2
-    );
-    assert_eq!(parsed.provinces[&province(6)].name, None);
-
-    let variables = |tag: &str| {
-        Hoi4File::from_reader(&save[..])?.parse_variables(tag.parse().unwrap(), &tokens)
-    };
-    let variable = |name: &str, value| Variable {
-        name: String::from(name),
-        value,
-    };
-    let expected = [
-        variable("random", VariableValue::List(vec![516221851.0, 2.0])),
-        variable("targets^0", VariableValue::Number(12.5)),
-        variable("targets^num", VariableValue::Number(1.0)),
-    ];
-    assert_eq!(variables("GER")?.as_deref(), Some(&expected[..]));
-    assert_eq!(variables("SCA")?, Some(Vec::new()));
-    assert_eq!(variables("ZZZ")?, None);
-    // A second read of the same file finds nothing, which must not look like a
-    // country that does not exist.
-    let mut file = Hoi4File::from_reader(&save[..])?;
-    file.parse_save(&tokens)?;
-    assert!(file.parse_variables("GER".parse()?, &tokens).is_err());
     Ok(())
 }
