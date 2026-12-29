@@ -9,7 +9,7 @@ use std::{
 };
 use vic3save::{
     BasicTokenResolver, DeserializeVic3, JominiFileKind, MeltOptions, SaveContentKind,
-    Vic3BinaryDeserialization, Vic3Date, Vic3File, Vic3Melt, models::Gamestate,
+    Vic3BinaryDeserialization, Vic3Date, Vic3File, Vic3Melt, markets::Vic3Good, models::Gamestate,
     savefile::Vic3Save,
 };
 
@@ -191,6 +191,10 @@ fn test_gamestate_is_the_same_from_binary_and_text() -> Result<(), Box<dyn Error
         (previous.name, previous.country),
         (player.user, player.country)
     );
+    // Before the first trade, the grain of the world costs what the game allows at most.
+    let prices: Vec<_> = save.markets.world_market.prices().collect();
+    assert_eq!(prices.len(), 49);
+    assert_eq!(prices[7], (Vic3Good::new(7), 35.0));
     // The census of 1840 counted 17.1 million
     let people = country.pop_statistics.people();
     assert!((12_000_000..18_000_000).contains(&people), "{people}");

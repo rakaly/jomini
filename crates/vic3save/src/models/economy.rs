@@ -1,5 +1,8 @@
 use super::{StateId, id};
-use crate::{WholeNumber, markets::Vic3GoodValue};
+use crate::{
+    WholeNumber,
+    markets::{Vic3Good, Vic3GoodValue, Vic3Trade},
+};
 use arena_serde::ArenaDeserialize;
 use pdx_save::deserialize_pairs;
 
@@ -27,21 +30,38 @@ pub struct Building<'bump> {
     pub kind: &'bump str,
     pub state: StateId,
     #[arena(default)]
+    pub input_goods: Goods<'bump>,
+    #[arena(default)]
     pub output_goods: Goods<'bump>,
+    /// What all the goods that it used cost, in pounds a week.
+    #[arena(default)]
+    pub goods_cost: f64,
+    /// What all the goods that it made earned, in pounds a week.
+    #[arena(default)]
+    pub goods_sales: f64,
 }
 
-/// Amounts of goods, each with the position of the good in `common/goods`,
-/// from 0. The game numbers them when it starts, so a version that adds a good
-/// moves those after it.
+impl Building<'_> {
+    /// Of the good that it used and of the one that it made, where each is the only one. They
+    /// give [`mean_prices`](crate::markets::mean_prices).
+    pub fn trades(&self) -> impl Iterator<Item = Vic3Trade> {
+        let trade = |goods: &Goods<'_>, total| Vic3Trade::new(goods.iter(), total);
+        let used = trade(&self.input_goods, self.goods_cost);
+        used.into_iter()
+            .chain(trade(&self.output_goods, self.goods_sales))
+    }
+}
+
+/// Amounts of goods
 #[derive(Debug, Default, PartialEq, ArenaDeserialize)]
 pub struct Goods<'bump> {
     #[arena(default, deserialize_with = "deserialize_pairs")]
-    goods: &'bump [(u32, Vic3GoodValue)],
+    goods: &'bump [(Vic3Good, Vic3GoodValue)],
 }
 
 impl Goods<'_> {
-    /// Units a week, by position of the good.
-    pub fn iter(&self) -> impl Iterator<Item = (u32, f64)> {
+    /// Units a week
+    pub fn iter(&self) -> impl Iterator<Item = (Vic3Good, f64)> {
         self.goods
             .iter()
             .map(|(good, amount)| (*good, amount.value()))

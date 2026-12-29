@@ -4,14 +4,14 @@
 //! pdx stats  <save>   GDP, growth, GDP per capita, and standard of living
 //!                     of the last played country over time
 //! pdx market <save>   Goods prices in the last played country's states,
-//!                     derived from its buildings
+//!                     as its buildings paid them
 //! ```
 
 use crate::{Game, Result};
 use std::{collections::BTreeMap, io::Write, path::Path};
 use vic3save::{
     BasicTokenResolver, DeserializeVic3, FailedResolveStrategy, MeltOptions, Vic3File, Vic3Melt,
-    markets::goods_price_based_on_buildings, savefile::Vic3Save,
+    markets::mean_prices, savefile::Vic3Save,
 };
 
 pub struct Vic3 {
@@ -99,22 +99,24 @@ fn stats(save: &Vic3Save, out: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
-/// Write the price of each good in the last played country's market.
+/// Write the mean price of each good that some building of the last played country trades alone.
+/// The save has only the numbers of the goods, from 0 in `common/goods`.
 fn market(save: &Vic3Save, out: &mut dyn Write) -> Result<()> {
     let tag = save.get_last_played_country().definition.as_ref();
     writeln!(out, "Market for country {}", tag)?;
     let country = save.get_country(tag).ok_or("tag to be found")?;
     let states = &country.states;
-    let goods_prices = goods_price_based_on_buildings(
+    let goods_prices = mean_prices(
         save.building_manager
             .database
             .values()
             .filter_map(|x| x.as_ref())
-            .filter(|b| states.contains(&b.state)),
-    )?;
+            .filter(|b| states.contains(&b.state))
+            .flat_map(|b| b.trades()),
+    );
 
-    for (good, val) in goods_prices {
-        writeln!(out, "{}: {}", good, val)?;
+    for (good, price) in goods_prices {
+        writeln!(out, "{}: {price:.1}", good.value())?;
     }
     Ok(())
 }

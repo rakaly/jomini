@@ -33,12 +33,14 @@
 mod color;
 mod countries;
 mod economy;
+mod markets;
 mod states;
 mod wars;
 
 pub use color::Color;
 pub use countries::*;
 pub use economy::*;
+pub use markets::*;
 pub use pdx_save::SlotDatabase;
 pub use states::*;
 pub use wars::*;
@@ -75,7 +77,7 @@ macro_rules! id {
         }
     };
 }
-use id;
+pub(crate) use id;
 
 #[derive(Debug, PartialEq, ArenaDeserialize)]
 pub struct Gamestate<'bump> {
@@ -96,6 +98,8 @@ pub struct Gamestate<'bump> {
     pub pops: SlotDatabase<'bump, PopId, Pop>,
     #[arena(alias = "building_manager", deserialize_with = "deserialize_database")]
     pub buildings: SlotDatabase<'bump, BuildingId, Building<'bump>>,
+    #[arena(alias = "market_manager", default)]
+    pub markets: Markets<'bump>,
     #[arena(alias = "war_manager", deserialize_with = "deserialize_database")]
     pub wars: SlotDatabase<'bump, WarId, War<'bump>>,
     #[arena(deserialize_with = "deserialize_database")]

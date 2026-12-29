@@ -21,12 +21,6 @@ jomini = { workspace = true, features = ["envelope", "json"] }
 pdx-save = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
-mathru = "0.16.2"
-
-# mathru pulls in rand, which needs a getrandom backend on wasm.
-
-[target.'cfg(target_family = "wasm")'.dependencies]
-getrandom = { version = "0.3.4", features = ["wasm_js"] }
 
 [dev-dependencies]
 pdx-fixtures = { workspace = true }
