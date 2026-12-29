@@ -50,6 +50,7 @@ pub mod file;
 mod flavor;
 mod melt;
 pub mod models;
+mod version;
 
 pub use country_tag::*;
 pub use date::*;

@@ -4,15 +4,17 @@ use std::{
 };
 
 use crate::{
-    flavor::Hoi4BinaryFormat, melt, models::Hoi4Save, Encoding, Hoi4Error, Hoi4ErrorKind,
-    MeltOptions, MeltedDocument,
+    flavor::Hoi4BinaryFormat,
+    melt,
+    models::{CountryVariables, Hoi4Save, Variable},
+    CountryTag, Encoding, Hoi4Error, Hoi4ErrorKind, MeltOptions, MeltedDocument,
 };
 use jomini::{
     binary::{BinaryFormatDeserializer, TokenResolver},
     text::de::{ReaderSource, SliceSource, TextDeserializer},
     Utf8Encoding,
 };
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, DeserializeSeed};
 
 const TXT_HEADER: &[u8] = b"HOI4txt";
 const BIN_HEADER: &[u8] = b"HOI4bin";
@@ -55,15 +57,21 @@ impl Hoi4File {
     }
 
     /// Parse a HOI4 file from a file
-    pub fn from_file(mut file: File) -> Result<Hoi4FsFile, Hoi4Error> {
+    pub fn from_file(file: File) -> Result<Hoi4FsFile, Hoi4Error> {
+        Self::from_reader(file)
+    }
+
+    /// Parse a HOI4 file from a reader. Deserialization reads the save in parts,
+    /// so it is never in memory as a whole. Melting a binary save loads all of it.
+    pub fn from_reader<R: Read>(mut reader: R) -> Result<Hoi4FsFile<R>, Hoi4Error> {
         let mut header = [0u8; TXT_HEADER.len()];
-        file.read_exact(&mut header)?;
+        reader.read_exact(&mut header)?;
         match file_header(&header) {
             Some((FileHeader::Text, _)) => Ok(Hoi4FsFile {
-                kind: Hoi4FsFileKind::Text(Hoi4TextReader::from_reader(file)),
+                kind: Hoi4FsFileKind::Text(Hoi4TextReader::from_reader(reader)),
             }),
             Some((FileHeader::Binary, _)) => Ok(Hoi4FsFile {
-                kind: Hoi4FsFileKind::Binary(Hoi4Binary(file)),
+                kind: Hoi4FsFileKind::Binary(Hoi4Binary(reader)),
             }),
             None => Err(Hoi4Error::new(Hoi4ErrorKind::UnknownHeader)),
         }
@@ -152,21 +160,21 @@ impl<'a> Hoi4SliceFile<'a> {
     }
 }
 
-pub enum Hoi4FsFileKind {
-    Text(Hoi4TextReader<File>),
-    Binary(Hoi4Binary<File>),
+pub enum Hoi4FsFileKind<R = File> {
+    Text(Hoi4TextReader<R>),
+    Binary(Hoi4Binary<R>),
 }
 
-pub struct Hoi4FsFile {
-    pub kind: Hoi4FsFileKind,
+pub struct Hoi4FsFile<R = File> {
+    pub kind: Hoi4FsFileKind<R>,
 }
 
-impl Hoi4FsFile {
-    pub fn kind(&self) -> &Hoi4FsFileKind {
+impl<R: Read> Hoi4FsFile<R> {
+    pub fn kind(&self) -> &Hoi4FsFileKind<R> {
         &self.kind
     }
 
-    pub fn kind_mut(&mut self) -> &mut Hoi4FsFileKind {
+    pub fn kind_mut(&mut self) -> &mut Hoi4FsFileKind<R> {
         &mut self.kind
     }
 
@@ -181,9 +189,46 @@ impl Hoi4FsFile {
     where
         RES: TokenResolver,
     {
+        self.parse(resolver)
+    }
+
+    /// Deserialize the save into your own type, such as one with only a few
+    /// fields. This reads to the end of the file, so open it again to read it a
+    /// second time.
+    pub fn parse<T, RES>(&mut self, resolver: RES) -> Result<T, Hoi4Error>
+    where
+        RES: TokenResolver,
+        T: DeserializeOwned,
+    {
         match &mut self.kind {
-            Hoi4FsFileKind::Text(file) => Ok(file.as_ref().deserializer().deserialize()?),
-            Hoi4FsFileKind::Binary(file) => file.as_ref().deserializer(resolver).deserialize(),
+            Hoi4FsFileKind::Text(file) => {
+                Ok(Hoi4TextReader(&mut file.0).deserializer().deserialize()?)
+            }
+            Hoi4FsFileKind::Binary(file) => {
+                Hoi4Binary(&mut file.0).deserializer(resolver).deserialize()
+            }
+        }
+    }
+
+    /// Read the variables of one country, which [`Hoi4Save`] leaves out. `None`
+    /// when no country has the tag. This reads to the end of the file, so open
+    /// it again to read it a second time.
+    pub fn parse_variables<RES>(
+        &mut self,
+        tag: CountryTag,
+        resolver: RES,
+    ) -> Result<Option<Vec<Variable>>, Hoi4Error>
+    where
+        RES: TokenResolver,
+    {
+        let seed = CountryVariables(tag);
+        match &mut self.kind {
+            Hoi4FsFileKind::Text(file) => {
+                Ok(seed.deserialize(&mut Hoi4TextReader(&mut file.0).deserializer())?)
+            }
+            Hoi4FsFileKind::Binary(file) => {
+                seed.deserialize(&mut Hoi4Binary(&mut file.0).deserializer(resolver))
+            }
         }
     }
 

@@ -33,7 +33,7 @@ impl Game for Hoi4 {
         let save = file.parse_save(&resolver)?;
         Ok(format!(
             "hoi4 {} {}",
-            save.player.as_deref().unwrap_or("-"),
+            save.player.as_ref().map_or("-", |x| x.as_str()),
             save.date.game_fmt()
         ))
     }

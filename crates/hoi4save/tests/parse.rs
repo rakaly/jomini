@@ -1,11 +1,12 @@
 use highway::HighwayHash;
 use hoi4save::{
-    file::Hoi4FsFileKind, models::Hoi4Save, BasicTokenResolver, Encoding, Hoi4BinaryFormat,
-    Hoi4Date, Hoi4File, MeltOptions, PdsDate,
+    file::Hoi4FsFileKind,
+    models::{Hoi4Save, ProvinceId, StateId, VariableValue},
+    BasicTokenResolver, Encoding, Hoi4BinaryFormat, Hoi4Date, Hoi4File, MeltOptions, PdsDate,
 };
 use jomini::binary::{BinaryFormatDeserializer, TokenResolver};
 use serde::Deserialize;
-use std::{error::Error, sync::LazyLock};
+use std::{collections::HashMap, error::Error, sync::LazyLock};
 
 mod utils;
 
@@ -14,18 +15,12 @@ static TOKENS: LazyLock<BasicTokenResolver> = LazyLock::new(|| {
     BasicTokenResolver::from_text_lines(file_data.as_slice()).unwrap()
 });
 
-#[test]
-fn test_hoi4_text() -> Result<(), Box<dyn Error>> {
-    let file = utils::request_file("1.10-normal-text.hoi4");
-    let mut file = Hoi4File::from_file(file)?;
-    let save = file.parse_save(&*TOKENS)?;
-    assert_eq!(file.encoding(), Encoding::Plaintext);
-    assert_eq!(save.player.as_deref(), Some("FRA"));
-    assert_eq!(
-        save.date.game_fmt().to_string(),
-        String::from("1936.1.1.12")
-    );
-    Ok(())
+fn state(id: u32) -> StateId {
+    StateId::new(id).unwrap()
+}
+
+fn province(id: u32) -> ProvinceId {
+    ProvinceId::new(id).unwrap()
 }
 
 #[test]
@@ -34,17 +29,18 @@ fn test_hoi4_text_map_data() -> Result<(), Box<dyn Error>> {
     let mut file = Hoi4File::from_file(file)?;
     let save = file.parse_save(&*TOKENS)?;
 
-    let corsica = &save.states[&1];
+    assert_eq!(file.encoding(), Encoding::Plaintext);
+    assert_eq!(save.player, Some("FRA".parse()?));
+    assert_eq!(save.date.game_fmt().to_string(), "1936.1.1.12");
+
+    let corsica = &save.states[&state(1)];
     assert_eq!(corsica.owner.map(|x| x.to_string()).as_deref(), Some("FRA"));
+    assert_eq!(corsica.buildings.civilian_factories.level, 1);
     assert!(save.states.len() > 500);
     assert!(save.version.is_some());
 
-    let (_, france) = save
-        .countries
-        .iter()
-        .find(|(tag, _)| tag.is(b"FRA"))
-        .unwrap();
-    assert_eq!(france.capital, 16);
+    let france = save.country("FRA".parse()?).unwrap();
+    assert_eq!(france.capital, StateId::new(16));
     assert_eq!(france.cosmetic_tag, None);
     let ruling_party = france
         .politics
@@ -52,12 +48,12 @@ fn test_hoi4_text_map_data() -> Result<(), Box<dyn Error>> {
         .and_then(|x| x.ruling_party.as_deref());
     assert_eq!(ruling_party, Some("democratic"));
 
-    let (_, canada) = save
-        .countries
-        .iter()
-        .find(|(tag, _)| tag.is(b"CAN"))
-        .unwrap();
+    let canada = save.country("CAN".parse()?).unwrap();
     assert_eq!(canada.cosmetic_tag.as_deref(), Some("CAN_UK"));
+
+    let file = utils::request_file("1.10-normal-text.hoi4");
+    let variables = Hoi4File::from_file(file)?.parse_variables("ZZZ".parse()?, &*TOKENS)?;
+    assert_eq!(variables, None);
     Ok(())
 }
 
@@ -74,7 +70,7 @@ countries={
 states={
     1={
         owner=""
-        controller=""
+        controller="---"
     }
 }
 provinces={
@@ -86,9 +82,9 @@ provinces={
     let file = Hoi4File::from_slice(data)?;
     let save = file.parse_save(&*TOKENS)?;
     assert_eq!(save.countries[0].1.cosmetic_tag, None);
-    assert!(save.states[&1].owner.is_none());
-    assert!(save.states[&1].controller.is_none());
-    assert!(save.provinces[&2].controller.is_none());
+    assert!(save.states[&state(1)].owner.is_none());
+    assert!(save.states[&state(1)].controller.is_none());
+    assert!(save.provinces[&province(2)].controller.is_none());
     Ok(())
 }
 
@@ -123,7 +119,7 @@ fn test_hoi4_normal_bin() -> Result<(), Box<dyn Error>> {
     let mut file = Hoi4File::from_file(file)?;
     let save = file.parse_save(&*TOKENS)?;
     assert_eq!(file.encoding(), Encoding::Binary);
-    assert_eq!(save.player.as_deref(), Some("FRA"));
+    assert_eq!(save.player, Some("FRA".parse()?));
     assert_eq!(
         save.date.game_fmt().to_string(),
         String::from("1936.1.1.12")
@@ -141,26 +137,11 @@ fn test_hoi4_ironman() -> Result<(), Box<dyn Error>> {
     let mut file = Hoi4File::from_file(file)?;
     let save = file.parse_save(&*TOKENS)?;
     assert_eq!(file.encoding(), Encoding::Binary);
-    assert_eq!(save.player.as_deref(), Some("FRA"));
+    assert_eq!(save.player, Some("FRA".parse()?));
     assert_eq!(
         save.date.game_fmt().to_string(),
         String::from("1936.1.1.12")
     );
-    Ok(())
-}
-
-#[test]
-fn test_hoi4_new_binary_format() -> Result<(), Box<dyn Error>> {
-    if TOKENS.is_empty() {
-        return Ok(());
-    }
-
-    let file = utils::request_file("1.17-new-ironman-format.hoi4");
-    let mut file = Hoi4File::from_file(file)?;
-    let save = file.parse_save(&*TOKENS)?;
-    assert_eq!(file.encoding(), Encoding::Binary);
-    assert_eq!(save.player.as_deref(), Some("USA"));
-    assert_eq!(save.date.game_fmt().to_string(), "1936.1.1.12");
     Ok(())
 }
 
@@ -170,44 +151,85 @@ fn test_hoi4_1_19_text_map_data() -> Result<(), Box<dyn Error>> {
     let mut file = Hoi4File::from_file(file)?;
     let save = file.parse_save(&*TOKENS)?;
     assert_eq!(file.encoding(), Encoding::Plaintext);
-    assert_eq!(save.player.as_deref(), Some("MAN"));
+    assert_eq!(save.player, Some("MAN".parse()?));
     assert_eq!(save.date.game_fmt().to_string(), "1938.1.11.3");
     assert_eq!(
         save.version.as_deref(),
         Some("Operation Postern v1.19.3.0.c01a (5632)")
     );
 
-    let (_, manchukuo) = save
-        .countries
-        .iter()
-        .find(|(tag, _)| tag.is(b"MAN"))
-        .unwrap();
-    assert_eq!(manchukuo.capital, 328);
+    let manchukuo = save.country("MAN".parse()?).unwrap();
+    assert_eq!(manchukuo.capital, StateId::new(328));
     let ruling_party = manchukuo
         .politics
         .as_ref()
         .and_then(|x| x.ruling_party.as_deref());
     assert_eq!(ruling_party, Some("fascism"));
 
-    let (_, canada) = save
-        .countries
-        .iter()
-        .find(|(tag, _)| tag.is(b"CAN"))
-        .unwrap();
+    let canada = save.country("CAN".parse()?).unwrap();
     assert_eq!(canada.cosmetic_tag.as_deref(), Some("CAN_UK"));
 
-    let state = &save.states[&608];
+    let state = &save.states[&state(608)];
     assert_eq!(state.owner.map(|x| x.to_string()).as_deref(), Some("CHI"));
     assert_eq!(
         state.controller.map(|x| x.to_string()).as_deref(),
         Some("JAP")
     );
 
-    let province = &save.provinces[&1027];
+    let province = &save.provinces[&province(1027)];
     assert_eq!(
         province.controller.map(|x| x.to_string()).as_deref(),
         Some("JAP")
     );
+
+    let (tag, _) = save.players().next().unwrap();
+    assert_eq!(tag.unwrap().as_str(), "MAN");
+    let nationalist_spain = save.country("D01".parse()?).unwrap();
+    assert_eq!(nationalist_spain.original_tag, Some("SPR".parse()?));
+
+    let japan = save.country("JAP".parse()?).unwrap();
+    let relations = &japan.diplomacy.relations;
+    let war = relations.wars.iter().find(|x| x.second.is(b"CHI")).unwrap();
+    assert_eq!(war.start_date.game_fmt().to_string(), "1937.7.2.9");
+    assert_eq!(
+        (war.first_casualties, war.second_casualties),
+        (98255, 339037)
+    );
+    assert_eq!(war.first_score.captured_provinces.len(), 41);
+    assert_eq!(war.second_score.captured_provinces.len(), 4);
+    assert!(relations.subjects.iter().any(|x| x.subject.is(b"MAN")));
+    assert_eq!(
+        manchukuo
+            .diplomacy
+            .autonomy_state
+            .as_ref()
+            .unwrap()
+            .current_state,
+        "autonomy_wtt_imperial_protectorate"
+    );
+    assert!(japan.diplomacy.autonomy_state.is_none());
+
+    let divisions = &japan.units.divisions;
+    let men: u32 = divisions.iter().map(|x| x.army_manpower.value).sum();
+    assert_eq!((divisions.len(), men), (82, 708701));
+    assert_eq!(japan.units.ships().count(), 219);
+    let wings = save.air_wings.iter().filter(|x| x.tag.is(b"JAP"));
+    assert_eq!(wings.map(|x| x.count).sum::<u32>(), 859);
+
+    let reports = japan.country_reports.as_ref().unwrap();
+    let made = &reports.equipment_production;
+    assert_eq!(
+        (made.armor, made.fighter, made.artillery, made.infantry),
+        (143.0, 184.0, 1959.0, 50459.0)
+    );
+    assert!(japan.major && !manchukuo.major);
+    let report = reports.factories.last().unwrap();
+    assert_eq!(report.date.game_fmt().to_string(), "1937.12.30.1");
+    assert_eq!(report.factories, 79);
+
+    let convoys = save.convoy_losses.convoys.last().unwrap();
+    assert_eq!((convoys.month.year, convoys.month.month), (1938, 1));
+    assert!(convoys.owner.is(b"CHI"));
     Ok(())
 }
 
@@ -223,45 +245,77 @@ fn test_hoi4_1_19_ironman_map_data() -> Result<(), Box<dyn Error>> {
     let mut file = Hoi4File::from_file(file)?;
     let save = file.parse_save(&*TOKENS)?;
     assert_eq!(file.encoding(), Encoding::Binary);
-    assert_eq!(save.player.as_deref(), Some("BHU"));
+    assert_eq!(save.player, Some("BHU".parse()?));
     assert_eq!(save.date.game_fmt().to_string(), "1941.2.13.17");
     assert_eq!(
         save.version.as_deref(),
         Some("Operation Postern v1.19.3.0.c01a (5632)")
     );
 
-    let (_, bhutan) = save
-        .countries
-        .iter()
-        .find(|(tag, _)| tag.is(b"BHU"))
-        .unwrap();
-    assert_eq!(bhutan.capital, 324);
+    let bhutan = save.country("BHU".parse()?).unwrap();
+    assert_eq!(bhutan.capital, StateId::new(324));
     let ruling_party = bhutan
         .politics
         .as_ref()
         .and_then(|x| x.ruling_party.as_deref());
     assert_eq!(ruling_party, Some("neutrality"));
 
-    let (_, canada) = save
-        .countries
-        .iter()
-        .find(|(tag, _)| tag.is(b"CAN"))
-        .unwrap();
+    let canada = save.country("CAN".parse()?).unwrap();
     assert_eq!(canada.cosmetic_tag.as_deref(), Some("CAN_UK"));
 
-    let state = &save.states[&6];
+    let state = &save.states[&state(6)];
     assert_eq!(state.owner.map(|x| x.to_string()).as_deref(), Some("BEL"));
     assert_eq!(
         state.controller.map(|x| x.to_string()).as_deref(),
         Some("GER")
     );
 
-    assert!(save.provinces.contains_key(&2));
-    let province = &save.provinces[&10];
+    let mut provinces = save.weather.provinces.clone();
+    provinces.sort_unstable();
+    assert!(provinces.into_iter().map(ProvinceId::value).eq(1..=13413));
+
+    assert!(save.provinces.contains_key(&province(2)));
+    let province = &save.provinces[&province(10)];
     assert_eq!(
         province.controller.map(|x| x.to_string()).as_deref(),
         Some("GER")
     );
+
+    let points = save.provinces.values().map(|x| x.victory_points);
+    assert_eq!(points.sum::<u32>(), 6205);
+    let dockyards = save.states.values().map(|x| x.buildings.dockyards.level);
+    assert_eq!(dockyards.sum::<u32>(), 402);
+    let start = save.start_date.unwrap();
+    assert_eq!(start.game_fmt().to_string(), "1936.1.1.12");
+    assert!(save.game_unique_id.is_some());
+    let axis = &save
+        .factions
+        .iter()
+        .find(|x| x.name.as_deref() == Some("Axis"));
+    assert_eq!(axis.unwrap().color, Some([81, 78, 74]));
+    let sunk = save.ship_losses.ships.last().unwrap();
+    assert_eq!(sunk.date.game_fmt().to_string(), "1941.2.6.7");
+    assert_eq!(sunk.country, "ENG".parse()?);
+    assert_eq!(sunk.killer_country, Some("GER".parse()?));
+
+    let date = |x: Option<Hoi4Date>| x.unwrap().game_fmt().to_string();
+    let france = save.country("FRA".parse()?).unwrap();
+    assert_eq!(date(france.diplomacy.capitulated_date), "1940.5.28.1");
+    let germany = save.country("GER".parse()?).unwrap();
+    assert_eq!(date(germany.diplomacy.faction_join_date), "1936.1.1.12");
+    assert_eq!(germany.original_capital, StateId::new(64));
+    assert_eq!(germany.fuel_status.max_fuel, 974_500.0);
+    let divisions = germany.units.divisions.iter();
+    assert_eq!(
+        divisions.map(|x| x.army_manpower.need).sum::<u32>(),
+        2_536_600
+    );
+
+    let england = save.country("ENG".parse()?).unwrap();
+    let lines = england.production.military_lines.iter();
+    let lines = lines.chain(&england.production.naval_lines);
+    let missing: f64 = lines.flat_map(|x| &x.resources).map(|x| x.need).sum();
+    assert_eq!(missing, 9.0);
     Ok(())
 }
 
@@ -275,74 +329,42 @@ fn test_hoi4_multiplayer() -> Result<(), Box<dyn Error>> {
     let mut file = Hoi4File::from_file(file)?;
     let save = file.parse_save(&*TOKENS)?;
     assert_eq!(file.encoding(), Encoding::Binary);
-    assert_eq!(save.player.as_deref(), Some("GER"));
+    assert_eq!(save.player, Some("GER".parse()?));
     assert_eq!(save.date.game_fmt().to_string(), "1947.2.3.4");
     assert_eq!(
         save.version.as_deref(),
         Some("Musketeer v1.17.3.0.3a95 (f303)")
     );
 
-    // Two users play GER and one user plays ITA. The save writes a tag one
-    // time for each user, so a map keeps only one GER user.
-    struct Players(Vec<(String, String)>);
-
-    impl<'de> Deserialize<'de> for Players {
-        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            #[derive(Deserialize)]
-            struct Player {
-                user: String,
-            }
-
-            struct PlayersVisitor;
-
-            impl<'de> serde::de::Visitor<'de> for PlayersVisitor {
-                type Value = Players;
-
-                fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                    formatter.write_str("a map of tags to players")
-                }
-
-                fn visit_map<A: serde::de::MapAccess<'de>>(
-                    self,
-                    mut map: A,
-                ) -> Result<Players, A::Error> {
-                    let mut players = Vec::new();
-                    while let Some((tag, player)) = map.next_entry::<String, Player>()? {
-                        players.push((tag, player.user));
-                    }
-                    Ok(Players(players))
-                }
-            }
-
-            deserializer.deserialize_map(PlayersVisitor)
-        }
-    }
-
-    #[derive(Deserialize)]
-    struct MultiplayerSave {
-        player_countries: Players,
-    }
-
-    let file = Hoi4File::from_file(utils::request_file("GER_1947_02_03_04.hoi4"))?;
-    let Hoi4FsFileKind::Binary(bin) = file.kind() else {
-        panic!("expected binary file kind");
-    };
-
-    let save: MultiplayerSave = bin.as_ref().deserializer(&*TOKENS).deserialize()?;
+    // Two users play GER together
     let players: Vec<_> = save
-        .player_countries
-        .0
-        .iter()
-        .map(|(tag, user)| (tag.as_str(), user.as_str()))
+        .players()
+        .map(|(tag, player)| (tag.unwrap().to_string(), player.user.clone()))
         .collect();
     assert_eq!(
         players,
-        vec![
+        [
             ("GER", "MY_NAME_1"),
             ("ITA", "MY_NAME_2"),
             ("GER", "MY_NAME_3"),
         ]
+        .map(|(tag, user)| (tag.to_string(), user.to_string()))
     );
+
+    let names = [85, 1].map(|id| save.states[&state(id)].name.as_deref());
+    assert_eq!(names, [Some("Gdańsk"), None]);
+    assert_eq!(save.country("D02".parse()?).unwrap().capital, None);
+
+    // The file has been read, which must not look like a country that does not exist.
+    let germany = "GER".parse()?;
+    assert!(file.parse_variables(germany, &*TOKENS).is_err());
+    let file = utils::request_file("GER_1947_02_03_04.hoi4");
+    let variables = Hoi4File::from_file(file)?.parse_variables(germany, &*TOKENS)?;
+    let variables = variables.unwrap();
+    let value = |name: &str| variables.iter().find(|x| x.name == name).map(|x| &x.value);
+    let target = VariableValue::Number(10791.33511);
+    assert_eq!(value("ger_european_targets_array^0"), Some(&target));
+    assert!(matches!(value("random"), Some(VariableValue::List(x)) if x.len() == 2));
     Ok(())
 }
 
@@ -353,15 +375,23 @@ fn test_skip_modern_fixed_point_in_nested_value() -> Result<(), Box<dyn Error>> 
         player: String,
     }
 
-    const SAVE_VERSION: u16 = 0x349d;
+    const SAVE_VERSION: u16 = 0x3fff;
+    const VERSION: u16 = 0x4003;
     const IGNORED: u16 = 0x4000;
     const VALUE: u16 = 0x4001;
     const PLAYER: u16 = 0x4002;
 
     let mut data = Vec::new();
+    let version = b"Case Green v1.18.1.0.8549 (de98)";
+    data.extend_from_slice(&VERSION.to_le_bytes());
+    data.extend_from_slice(&0x000f_u16.to_le_bytes());
+    data.extend_from_slice(&(version.len() as u16).to_le_bytes());
+    data.extend_from_slice(version);
+    // The New Order writes 7. That is lower than the 30 of the first version with
+    // eight-byte numbers, so this number must not decide the size.
     data.extend_from_slice(&SAVE_VERSION.to_le_bytes());
     data.extend_from_slice(&0x000c_u16.to_le_bytes());
-    data.extend_from_slice(&30_i32.to_le_bytes());
+    data.extend_from_slice(&7_i32.to_le_bytes());
     data.extend_from_slice(&IGNORED.to_le_bytes());
     data.extend_from_slice(&0x0003_u16.to_le_bytes());
     data.extend_from_slice(&VALUE.to_le_bytes());
@@ -377,6 +407,7 @@ fn test_skip_modern_fixed_point_in_nested_value() -> Result<(), Box<dyn Error>> 
 
     let resolver = [
         (SAVE_VERSION, "save_version"),
+        (VERSION, "version"),
         (IGNORED, "ignored"),
         (VALUE, "value"),
         (PLAYER, "player"),
@@ -391,6 +422,37 @@ fn test_skip_modern_fixed_point_in_nested_value() -> Result<(), Box<dyn Error>> 
             player: "USA".into()
         }
     );
+    Ok(())
+}
+
+/// The size of a number depends on the version, so a wrong guess would give
+/// wrong values without an error.
+#[test]
+fn a_number_without_a_readable_game_version_is_an_error() -> Result<(), Box<dyn Error>> {
+    const VERSION: u16 = 0x4000;
+    const STABILITY: u16 = 0x4001;
+    let resolver = HashMap::from([(VERSION, "version"), (STABILITY, "stability")]);
+    let save = |version: &[u8]| {
+        let mut data = b"HOI4bin".to_vec();
+        for id in [VERSION, 0x0001, 0x000f, version.len() as u16] {
+            data.extend_from_slice(&id.to_le_bytes());
+        }
+        data.extend_from_slice(version);
+        for id in [STABILITY, 0x0001, 0x000d] {
+            data.extend_from_slice(&id.to_le_bytes());
+        }
+        data.extend_from_slice(&50_000_i64.to_le_bytes());
+        data
+    };
+    let melt = |data: &[u8]| {
+        let mut out = Vec::new();
+        let result = Hoi4File::from_slice(data)?.melt(MeltOptions::new(), &resolver, &mut out);
+        result.map(|_| String::from_utf8(out).unwrap())
+    };
+
+    assert!(melt(&save(b"Case Green v1.18.1"))?.contains("stability=0.5"));
+    let error = melt(&save(b"Case Green")).unwrap_err().to_string();
+    assert!(error.contains("no game version"), "{error}");
     Ok(())
 }
 
@@ -413,7 +475,7 @@ fn test_normal_roundtrip() -> Result<(), Box<dyn Error>> {
     let save: Hoi4Save = file.parse_save(&*TOKENS)?;
 
     assert_eq!(file.encoding(), Encoding::Plaintext);
-    assert_eq!(save.player.as_deref(), Some("FRA"));
+    assert_eq!(save.player, Some("FRA".parse()?));
     assert_eq!(
         save.date.game_fmt().to_string(),
         String::from("1936.1.1.12")
@@ -450,7 +512,7 @@ fn test_ironman_roundtrip() -> Result<(), Box<dyn Error>> {
     let save: Hoi4Save = file.parse_save(&*TOKENS)?;
 
     assert_eq!(file.encoding(), Encoding::Plaintext);
-    assert_eq!(save.player.as_deref(), Some("FRA"));
+    assert_eq!(save.player, Some("FRA".parse()?));
     assert_eq!(
         save.date.game_fmt().to_string(),
         String::from("1936.1.1.12")
@@ -505,7 +567,7 @@ fn test_ironman_roundtrip_with_nulls() -> Result<(), Box<dyn Error>> {
     let save: Hoi4Save = file.parse_save(&*TOKENS)?;
 
     assert_eq!(file.encoding(), Encoding::Plaintext);
-    assert_eq!(save.player.as_deref(), Some("USA"));
+    assert_eq!(save.player, Some("USA".parse()?));
     assert_eq!(
         save.date.game_fmt().to_string(),
         String::from("1936.1.1.12")

@@ -11,7 +11,8 @@ where
     Ok(Some(s).filter(|x| !x.is_empty()))
 }
 
-/// Deserialize a country tag. An empty string becomes `None`.
+/// Deserialize a country tag. An empty string and `---`, the tag of no country,
+/// become `None`.
 pub fn empty_tag_is_none<'de, D>(deserializer: D) -> Result<Option<CountryTag>, D::Error>
 where
     D: Deserializer<'de>,
@@ -26,7 +27,7 @@ where
         }
 
         fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            if v.is_empty() {
+            if v.is_empty() || v == "---" {
                 Ok(None)
             } else {
                 v.parse().map(Some).map_err(de::Error::custom)
