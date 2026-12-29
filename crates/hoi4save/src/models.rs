@@ -12,6 +12,7 @@ use std::collections::HashMap;
 mod country;
 mod country_reports;
 mod diplomacy;
+mod ids;
 mod losses;
 mod units;
 mod variables;
@@ -19,6 +20,7 @@ mod variables;
 pub use country::*;
 pub use country_reports::*;
 pub use diplomacy::*;
+pub use ids::*;
 pub use losses::*;
 pub use units::*;
 pub use variables::*;
@@ -56,16 +58,16 @@ pub struct Hoi4Save {
     #[jomini(default, deserialize_with = "deserialize_vec_pair")]
     pub countries: Vec<(CountryTag, Country)>,
 
-    /// The states of the world, keyed by state id. The provinces that make up
+    /// The states of the world. The provinces that make up
     /// each state are not in the save. They come from the game files.
     #[jomini(default, deserialize_with = "deserialize_id_map")]
-    pub states: HashMap<u32, State>,
+    pub states: HashMap<StateId, State>,
 
-    /// Provinces keyed by province id. Older saves (for example, 1.10) write
+    /// The provinces of the world. Older saves (for example, 1.10) write
     /// all provinces. Newer saves (for example, 1.19) write only some
     /// provinces. Do not use the presence of a province as a signal.
     #[jomini(default, deserialize_with = "deserialize_id_map")]
-    pub provinces: HashMap<u32, Province>,
+    pub provinces: HashMap<ProvinceId, Province>,
 
     #[jomini(default)]
     pub weather: Weather,
@@ -112,11 +114,10 @@ impl Hoi4Save {
 
 #[derive(JominiDeserialize, Debug, Default, Clone, Serialize)]
 pub struct Weather {
-    /// The ids of all provinces, sea and land, and 0 for no province. They
-    /// tell which map the save has, unlike the keys of
-    /// [`Hoi4Save::provinces`].
+    /// All provinces, sea and land. They tell which map the save has, unlike
+    /// the keys of [`Hoi4Save::provinces`].
     #[jomini(default, deserialize_with = "deserialize_id_keys")]
-    pub provinces: Vec<u32>,
+    pub provinces: Vec<ProvinceId>,
 }
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]

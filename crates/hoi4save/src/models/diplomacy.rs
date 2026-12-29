@@ -1,4 +1,5 @@
-use crate::{CountryTag, Hoi4Date};
+use super::ProvinceId;
+use crate::{de::deserialize_ids, CountryTag, Hoi4Date};
 use jomini::JominiDeserialize;
 use serde::{de, Deserializer, Serialize};
 use std::fmt;
@@ -63,8 +64,8 @@ pub struct WarScore {
     /// The provinces that the country took from the control of the other one.
     /// The list also holds the country's own provinces that it retook,
     /// provinces that a third country owns, and provinces that it lost again.
-    #[jomini(default)]
-    pub captured_provinces: Vec<u32>,
+    #[jomini(default, deserialize_with = "deserialize_ids")]
+    pub captured_provinces: Vec<ProvinceId>,
 }
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]

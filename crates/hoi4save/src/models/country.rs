@@ -1,6 +1,6 @@
-use super::{CountryReports, Diplomacy, Units};
+use super::{CountryReports, Diplomacy, StateId, Units};
 use crate::{
-    de::{empty_string_is_none, empty_tag_is_none},
+    de::{deserialize_id, empty_string_is_none, empty_tag_is_none},
     CountryTag,
 };
 use jomini::JominiDeserialize;
@@ -25,16 +25,16 @@ pub struct Country {
     #[jomini(default, deserialize_with = "empty_tag_is_none")]
     pub original_tag: Option<CountryTag>,
 
-    /// The state id of the capital. Countries that do not exist on the map
-    /// can also have a capital. To find the countries on the map, use the
-    /// state owners.
-    #[jomini(default)]
-    pub capital: u32,
+    /// The state with the capital. Countries that do not exist on the map can
+    /// also have a capital. To find the countries on the map, use the state
+    /// owners.
+    #[jomini(default, deserialize_with = "deserialize_id")]
+    pub capital: Option<StateId>,
 
-    /// The state id of the capital at the start. `capital` moves when the
-    /// enemy takes it.
-    #[jomini(default)]
-    pub original_capital: u32,
+    /// The state with the capital at the start. `capital` moves when the enemy
+    /// takes it.
+    #[jomini(default, deserialize_with = "deserialize_id")]
+    pub original_capital: Option<StateId>,
 
     /// Whether the game counts the country as a major power at this date
     #[jomini(default)]

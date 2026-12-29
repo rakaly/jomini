@@ -1,7 +1,7 @@
 use highway::HighwayHash;
 use hoi4save::{
     file::{Hoi4FsFile, Hoi4FsFileKind, Hoi4TextReader},
-    models::{Hoi4Save, Variable, VariableValue},
+    models::{Hoi4Save, ProvinceId, StateId, Variable, VariableValue},
     BasicTokenResolver, Encoding, Hoi4BinaryFormat, Hoi4Date, Hoi4File, MeltOptions, PdsDate,
 };
 use jomini::binary::{BinaryFormatDeserializer, TokenResolver};
@@ -14,6 +14,14 @@ static TOKENS: LazyLock<BasicTokenResolver> = LazyLock::new(|| {
     let file_data = pdx_fixtures::tokens("hoi4");
     BasicTokenResolver::from_text_lines(file_data.as_slice()).unwrap()
 });
+
+fn state(id: u32) -> StateId {
+    StateId::new(id).unwrap()
+}
+
+fn province(id: u32) -> ProvinceId {
+    ProvinceId::new(id).unwrap()
+}
 
 #[test]
 fn test_hoi4_text() -> Result<(), Box<dyn Error>> {
@@ -35,14 +43,14 @@ fn test_hoi4_text_map_data() -> Result<(), Box<dyn Error>> {
     let mut file = Hoi4File::from_file(file)?;
     let save = file.parse_save(&*TOKENS)?;
 
-    let corsica = &save.states[&1];
+    let corsica = &save.states[&state(1)];
     assert_eq!(corsica.owner.map(|x| x.to_string()).as_deref(), Some("FRA"));
     assert_eq!(corsica.buildings.civilian_factories.level, 1);
     assert!(save.states.len() > 500);
     assert!(save.version.is_some());
 
     let france = save.country("FRA".parse()?).unwrap();
-    assert_eq!(france.capital, 16);
+    assert_eq!(france.capital, StateId::new(16));
     assert_eq!(france.cosmetic_tag, None);
     let ruling_party = france
         .politics
@@ -80,9 +88,9 @@ provinces={
     let file = Hoi4File::from_slice(data)?;
     let save = file.parse_save(&*TOKENS)?;
     assert_eq!(save.countries[0].1.cosmetic_tag, None);
-    assert!(save.states[&1].owner.is_none());
-    assert!(save.states[&1].controller.is_none());
-    assert!(save.provinces[&2].controller.is_none());
+    assert!(save.states[&state(1)].owner.is_none());
+    assert!(save.states[&state(1)].controller.is_none());
+    assert!(save.provinces[&province(2)].controller.is_none());
     Ok(())
 }
 
@@ -172,7 +180,7 @@ fn test_hoi4_1_19_text_map_data() -> Result<(), Box<dyn Error>> {
     );
 
     let manchukuo = save.country("MAN".parse()?).unwrap();
-    assert_eq!(manchukuo.capital, 328);
+    assert_eq!(manchukuo.capital, StateId::new(328));
     let ruling_party = manchukuo
         .politics
         .as_ref()
@@ -182,14 +190,14 @@ fn test_hoi4_1_19_text_map_data() -> Result<(), Box<dyn Error>> {
     let canada = save.country("CAN".parse()?).unwrap();
     assert_eq!(canada.cosmetic_tag.as_deref(), Some("CAN_UK"));
 
-    let state = &save.states[&608];
+    let state = &save.states[&state(608)];
     assert_eq!(state.owner.map(|x| x.to_string()).as_deref(), Some("CHI"));
     assert_eq!(
         state.controller.map(|x| x.to_string()).as_deref(),
         Some("JAP")
     );
 
-    let province = &save.provinces[&1027];
+    let province = &save.provinces[&province(1027)];
     assert_eq!(
         province.controller.map(|x| x.to_string()).as_deref(),
         Some("JAP")
@@ -265,7 +273,7 @@ fn test_hoi4_1_19_ironman_map_data() -> Result<(), Box<dyn Error>> {
     );
 
     let bhutan = save.country("BHU".parse()?).unwrap();
-    assert_eq!(bhutan.capital, 324);
+    assert_eq!(bhutan.capital, StateId::new(324));
     let ruling_party = bhutan
         .politics
         .as_ref()
@@ -275,7 +283,7 @@ fn test_hoi4_1_19_ironman_map_data() -> Result<(), Box<dyn Error>> {
     let canada = save.country("CAN".parse()?).unwrap();
     assert_eq!(canada.cosmetic_tag.as_deref(), Some("CAN_UK"));
 
-    let state = &save.states[&6];
+    let state = &save.states[&state(6)];
     assert_eq!(state.owner.map(|x| x.to_string()).as_deref(), Some("BEL"));
     assert_eq!(
         state.controller.map(|x| x.to_string()).as_deref(),
@@ -284,10 +292,10 @@ fn test_hoi4_1_19_ironman_map_data() -> Result<(), Box<dyn Error>> {
 
     let mut provinces = save.weather.provinces.clone();
     provinces.sort_unstable();
-    assert!(provinces.into_iter().eq(0..=13413));
+    assert!(provinces.into_iter().map(ProvinceId::value).eq(1..=13413));
 
-    assert!(save.provinces.contains_key(&2));
-    let province = &save.provinces[&10];
+    assert!(save.provinces.contains_key(&province(2)));
+    let province = &save.provinces[&province(10)];
     assert_eq!(
         province.controller.map(|x| x.to_string()).as_deref(),
         Some("GER")
@@ -569,7 +577,7 @@ countries={
         variables={ random={ 516221851 2 } targets^0=12.5 targets^num=1 }
         production={ military_lines={ resources={ steel={ 4.5 0 } none={ 0 0 } } } }
     }
-    SCA={ }
+    SCA={ capital=0 }
 }
 states={ 4={ name="Sachsen" buildings={ office_park={ level=3 } arms_factory={ level=2 } } } 5={ } }
 provinces={ 6={ name="" victory_points=1 } }
@@ -591,10 +599,15 @@ provinces={ 6={ name="" victory_points=1 } }
             (None, Some("faction_template_reichspakt")),
         ]
     );
-    let states = [4, 5].map(|id| parsed.states[&id].name.as_deref());
+    let capital = parsed.country("SCA".parse()?).unwrap().capital;
+    assert_eq!(capital, None);
+    let states = [4, 5].map(|id| parsed.states[&state(id)].name.as_deref());
     assert_eq!(states, [Some("Sachsen"), None]);
-    assert_eq!(parsed.states[&4].buildings.military_factories.level, 2);
-    assert_eq!(parsed.provinces[&6].name, None);
+    assert_eq!(
+        parsed.states[&state(4)].buildings.military_factories.level,
+        2
+    );
+    assert_eq!(parsed.provinces[&province(6)].name, None);
 
     let variables = |tag: &str| {
         let text = Hoi4TextReader::from_reader(&save["HOI4txt".len()..]);
