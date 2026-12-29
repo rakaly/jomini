@@ -1,3 +1,4 @@
+use crate::timeline::Timeline;
 use crate::{PdsDate, Vic3Date};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -91,6 +92,29 @@ impl<'a> Vic3CountryStatsIter<'a> {
             last,
             values,
             samples: samples.into_iter(),
+        }
+    }
+
+    pub(crate) fn on(timeline: &Timeline, values: &'a [f64]) -> Self {
+        Self {
+            last: timeline.last(),
+            values,
+            samples: timeline.date(values.len()).into_iter(),
+        }
+    }
+
+    pub(crate) fn counts(
+        timeline: &Timeline,
+        sample_rate: i32,
+        last: Vic3Date,
+        values: &'a [f64],
+    ) -> Self {
+        Self {
+            last,
+            values,
+            samples: timeline
+                .date_counts(sample_rate, last, values.len())
+                .into_iter(),
         }
     }
 }

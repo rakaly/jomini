@@ -1,7 +1,8 @@
 use super::{Color, SlotDatabase, StateId, id};
-use crate::{Vic3Date, WholeNumber, stats::Vic3CountryStatsIter};
+use crate::{Vic3Date, WholeNumber, stats::Vic3CountryStatsIter, timeline::Timeline};
 use arena_serde::ArenaDeserialize;
 use pdx_save::deserialize_pairs;
+use std::cmp::Reverse;
 
 id!(
     /// Unlike its tag, this stays the same when a country forms another one, and
@@ -78,6 +79,34 @@ pub struct DynamicName<'bump> {
     pub use_overlord_prefix: bool,
 }
 
+impl Country<'_> {
+    /// When the figures of the country are from, in a save of several players. `None` for a country
+    /// without figures, and when no dates fit them.
+    pub fn timeline(&self, id: CountryId) -> Option<Timeline> {
+        // The game reads them on the same day, but some can go back further.
+        let (last, _) = self.gdp.last()?;
+        let figures = [&self.gdp, &self.literacy, &self.standard_of_living];
+        let mut figures: Vec<_> = figures
+            .into_iter()
+            .filter(|x| x.last().is_some_and(|(date, _)| date == last))
+            .map(Series::values)
+            .collect();
+        figures.sort_by_key(|x| Reverse(x.len()));
+        let prestige = self.prestige.values();
+        let is_mean = |newer: usize| {
+            let index = prestige.len().checked_sub(newer + 1);
+            index.is_some_and(|x| prestige[x].fract() != 0.0)
+        };
+        Timeline::new(
+            &figures,
+            self.gdp.sample_rate,
+            last,
+            id.value() % 4,
+            is_mean,
+        )
+    }
+}
+
 /// A figure of a country over time.
 ///
 /// In multiplayer, it can begin decades after the country did, and on another
@@ -105,6 +134,21 @@ impl Series<'_> {
     pub fn iter(&self) -> Vic3CountryStatsIter<'_> {
         let channel = self.channels.iter().find(|(id, _)| *id == 0);
         Vic3CountryStatsIter::new(self.sample_rate, channel.map(|(_, x)| (x.date, x.values)))
+    }
+
+    /// Dated samples of a country in a save of several players, oldest first
+    pub fn iter_on(&self, timeline: &Timeline) -> Vic3CountryStatsIter<'_> {
+        match self.last() {
+            Some((last, _)) if last == timeline.last() => {
+                Vic3CountryStatsIter::on(timeline, self.values())
+            }
+            _ => self.iter(),
+        }
+    }
+
+    fn values(&self) -> &[f64] {
+        let channel = self.channels.iter().find(|(id, _)| *id == 0);
+        channel.map_or(&[], |(_, x)| x.values)
     }
 
     /// The last sample. It can be weeks older than the save.
@@ -145,10 +189,20 @@ impl PopStatistics<'_> {
 
     /// The people of a country on the dates that the game counted them, oldest
     /// first, as in [`Vic3PopulationStats::iter`](crate::stats::Vic3PopulationStats::iter).
-    /// Decades can lie between two of them, and in multiplayer a date can be years off.
+    /// Decades can lie between two of them, and in multiplayer a date can be years
+    /// off, see [`PopStatistics::records_on`].
     pub fn records(&self) -> impl Iterator<Item = (Vic3Date, f64)> {
         let series = self.trend_population.iter();
         series.flat_map(|x| x.iter().changes())
+    }
+
+    /// As [`PopStatistics::records`], for a country in a save of several players
+    pub fn records_on(&self, timeline: &Timeline) -> impl Iterator<Item = (Vic3Date, f64)> {
+        let series = self.trend_population.iter();
+        series.flat_map(|x| {
+            let last = x.last().map_or(timeline.last(), |(date, _)| date);
+            Vic3CountryStatsIter::counts(timeline, x.sample_rate, last, x.values()).changes()
+        })
     }
 
     /// The mean over all people. `None` without people, and in saves of older

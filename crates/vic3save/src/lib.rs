@@ -6,6 +6,7 @@ mod melt;
 pub mod models;
 pub mod savefile;
 pub mod stats;
+pub mod timeline;
 mod vic3date;
 mod whole_number;
 
