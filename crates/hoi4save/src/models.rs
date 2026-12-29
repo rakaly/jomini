@@ -14,12 +14,14 @@ mod country_reports;
 mod diplomacy;
 mod losses;
 mod units;
+mod variables;
 
 pub use country::*;
 pub use country_reports::*;
 pub use diplomacy::*;
 pub use losses::*;
 pub use units::*;
+pub use variables::*;
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct Hoi4Save {

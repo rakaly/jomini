@@ -4,15 +4,17 @@ use std::{
 };
 
 use crate::{
-    flavor::Hoi4BinaryFormat, melt, models::Hoi4Save, Encoding, Hoi4Error, Hoi4ErrorKind,
-    MeltOptions, MeltedDocument,
+    flavor::Hoi4BinaryFormat,
+    melt,
+    models::{CountryVariables, Hoi4Save, Variable},
+    CountryTag, Encoding, Hoi4Error, Hoi4ErrorKind, MeltOptions, MeltedDocument,
 };
 use jomini::{
     binary::{BinaryFormatDeserializer, TokenResolver},
     text::de::{ReaderSource, SliceSource, TextDeserializer},
     Utf8Encoding,
 };
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, DeserializeSeed};
 
 const TXT_HEADER: &[u8] = b"HOI4txt";
 const BIN_HEADER: &[u8] = b"HOI4bin";
@@ -202,6 +204,27 @@ impl<R: Read> Hoi4FsFile<R> {
             }
             Hoi4FsFileKind::Binary(file) => {
                 Hoi4Binary(&mut file.0).deserializer(resolver).deserialize()
+            }
+        }
+    }
+
+    /// Read the variables of one country, which [`Hoi4Save`] leaves out.
+    /// `None` when no country has the tag.
+    pub fn parse_variables<RES>(
+        &mut self,
+        tag: CountryTag,
+        resolver: RES,
+    ) -> Result<Option<Vec<Variable>>, Hoi4Error>
+    where
+        RES: TokenResolver,
+    {
+        let seed = CountryVariables(tag);
+        match &mut self.kind {
+            Hoi4FsFileKind::Text(file) => {
+                Ok(seed.deserialize(&mut Hoi4TextReader(&mut file.0).deserializer())?)
+            }
+            Hoi4FsFileKind::Binary(file) => {
+                seed.deserialize(&mut Hoi4Binary(&mut file.0).deserializer(resolver))
             }
         }
     }

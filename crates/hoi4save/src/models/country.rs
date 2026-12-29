@@ -1,11 +1,11 @@
 use super::{CountryReports, Diplomacy, Units};
 use crate::{
-    de::{deserialize_hashmap_f64, empty_string_is_none, empty_tag_is_none},
+    de::{empty_string_is_none, empty_tag_is_none},
     CountryTag,
 };
 use jomini::JominiDeserialize;
 use serde::{de, Deserialize, Deserializer, Serialize};
-use std::{collections::HashMap, fmt};
+use std::fmt;
 
 #[derive(JominiDeserialize, Debug, Clone, Serialize)]
 pub struct Country {
@@ -13,8 +13,6 @@ pub struct Country {
     pub stability: f64,
     #[jomini(default)]
     pub war_support: f64,
-    #[jomini(default, deserialize_with = "deserialize_hashmap_f64")]
-    pub variables: HashMap<String, f64>,
 
     /// The cosmetic tag that changes the name, flag, and color of the
     /// country. It is `None` when the country has no cosmetic tag.

@@ -1,7 +1,8 @@
 use highway::HighwayHash;
 use hoi4save::{
-    file::Hoi4FsFileKind, models::Hoi4Save, BasicTokenResolver, Encoding, Hoi4BinaryFormat,
-    Hoi4Date, Hoi4File, MeltOptions, PdsDate,
+    file::{Hoi4FsFile, Hoi4FsFileKind, Hoi4TextReader},
+    models::{Hoi4Save, Variable, VariableValue},
+    BasicTokenResolver, Encoding, Hoi4BinaryFormat, Hoi4Date, Hoi4File, MeltOptions, PdsDate,
 };
 use jomini::binary::{BinaryFormatDeserializer, TokenResolver};
 use serde::Deserialize;
@@ -303,6 +304,13 @@ fn test_hoi4_1_19_ironman_map_data() -> Result<(), Box<dyn Error>> {
     let lines = lines.chain(&england.production.naval_lines);
     let missing: f64 = lines.flat_map(|x| &x.resources).map(|x| x.need).sum();
     assert_eq!(missing, 9.0);
+
+    let file = utils::request_file("ironman-1.19.hoi4");
+    let variables = Hoi4File::from_file(file)?.parse_variables("GER".parse()?, &*TOKENS)?;
+    let variables = variables.unwrap();
+    assert!(matches!(&variables[0].value, VariableValue::List(x) if x.len() == 2));
+    let advisor = (variables.iter()).find(|x| x.name == "ger_ascended_advisor_1");
+    assert_eq!(advisor.unwrap().value, VariableValue::Number(7.0));
     Ok(())
 }
 
@@ -558,6 +566,7 @@ faction={ template="faction_template_reichspakt" members={ "GER" } }
 countries={
     GER={
         focus={ }
+        variables={ random={ 516221851 2 } targets^0=12.5 targets^num=1 }
         production={ military_lines={ resources={ steel={ 4.5 0 } none={ 0 0 } } } }
     }
     SCA={ }
@@ -586,5 +595,23 @@ provinces={ 6={ name="" victory_points=1 } }
     assert_eq!(states, [Some("Sachsen"), None]);
     assert_eq!(parsed.states[&4].buildings.military_factories.level, 2);
     assert_eq!(parsed.provinces[&6].name, None);
+
+    let variables = |tag: &str| {
+        let text = Hoi4TextReader::from_reader(&save["HOI4txt".len()..]);
+        let kind = Hoi4FsFileKind::Text(text);
+        Hoi4FsFile { kind }.parse_variables(tag.parse().unwrap(), &tokens)
+    };
+    let variable = |name: &str, value| Variable {
+        name: String::from(name),
+        value,
+    };
+    let expected = [
+        variable("random", VariableValue::List(vec![516221851.0, 2.0])),
+        variable("targets^0", VariableValue::Number(12.5)),
+        variable("targets^num", VariableValue::Number(1.0)),
+    ];
+    assert_eq!(variables("GER")?.as_deref(), Some(&expected[..]));
+    assert_eq!(variables("SCA")?, Some(Vec::new()));
+    assert_eq!(variables("ZZZ")?, None);
     Ok(())
 }
