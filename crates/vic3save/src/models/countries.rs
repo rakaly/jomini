@@ -88,6 +88,9 @@ impl CountryManager<'_> {
     /// The dates of the statistics of a country, for [`Series::iter_on`] and
     /// [`PopStatistics::records_on`].
     ///
+    /// It can take tens of milliseconds for a country that changed control, so keep
+    /// the result.
+    ///
     /// `None` for saves from before version 1.15, in which [`Series::iter`] has
     /// the right dates. Also for a country without GDP, and when no dates fit.
     pub fn timeline(&self, id: CountryId) -> Option<Timeline> {
@@ -106,25 +109,19 @@ impl Country<'_> {
         // All series that end on the same day share their dates, but some start
         // earlier.
         let (last, _) = self.gdp.last()?;
-        let figures = [&self.gdp, &self.literacy, &self.standard_of_living];
-        let mut figures: Vec<_> = figures
+        let series = [&self.gdp, &self.literacy, &self.standard_of_living];
+        let mut series: Vec<_> = series
             .into_iter()
             .filter(|x| x.last().is_some_and(|(date, _)| date == last))
             .map(Series::values)
             .collect();
-        figures.sort_by_key(|x| Reverse(x.len()));
+        series.sort_by_key(|x| Reverse(x.len()));
         let prestige = self.prestige.values();
         let is_mean = |newer: usize| {
             let index = prestige.len().checked_sub(newer + 1);
             index.is_some_and(|x| prestige[x].fract() != 0.0)
         };
-        Timeline::new(
-            &figures,
-            self.gdp.sample_rate,
-            last,
-            id.value() % 4,
-            is_mean,
-        )
+        Timeline::new(&series, self.gdp.sample_rate, last, id.value() % 4, is_mean)
     }
 }
 
@@ -224,8 +221,8 @@ pub struct PopStatistics<'bump> {
     #[arena(default, deserialize_with = "deserialize_pairs")]
     standard_of_living_by_culture: &'bump [(CultureId, WholeNumber)],
     /// Only of a country.
-    #[arena(alias = "population_trend")]
-    trend_population: Option<Series<'bump>>,
+    #[arena(default, alias = "population_trend")]
+    trend_population: Series<'bump>,
 }
 
 impl PopStatistics<'_> {
@@ -240,19 +237,16 @@ impl PopStatistics<'_> {
     /// first, as in [`Vic3PopulationStats::iter`](crate::stats::Vic3PopulationStats::iter).
     /// Decades can lie between two of them. For the dates of a country that a
     /// player joined or left, use [`PopStatistics::records_on`].
-    pub fn records(&self) -> impl Iterator<Item = (Vic3Date, f64)> {
-        let series = self.trend_population.iter();
-        series.flat_map(|x| x.iter().changes())
+    pub fn records(&self) -> Vic3CountryStatsIter<'_> {
+        self.trend_population.iter().changes()
     }
 
     /// As [`PopStatistics::records`], with the dates of `timeline`. Leaves out
     /// counts whose date is not known.
-    pub fn records_on(&self, timeline: &Timeline) -> impl Iterator<Item = (Vic3Date, f64)> {
-        let series = self.trend_population.iter();
-        series.flat_map(|x| {
-            let last = x.last().map_or(timeline.last(), |(date, _)| date);
-            Vic3CountryStatsIter::counts(timeline, x.sample_rate, last, x.values()).changes()
-        })
+    pub fn records_on(&self, timeline: &Timeline) -> Vic3CountryStatsIter<'_> {
+        let people = &self.trend_population;
+        let last = people.last().map_or(timeline.last(), |(date, _)| date);
+        Vic3CountryStatsIter::counts(timeline, people.sample_rate, last, people.values()).changes()
     }
 
     /// The mean over all people. `None` without people, and in saves of older

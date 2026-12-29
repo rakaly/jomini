@@ -173,10 +173,17 @@ impl Search<'_> {
     /// The dates with the lowest total cost, newest first. `ends` has the possible dates of the
     /// newest value and what each costs, and `start` is the age of the start of the game in weeks.
     fn cheapest(&self, ends: &[(Step, u16)], start: usize) -> Option<Vec<Step>> {
-        let mut costs = Costs::new(self.repeats.len(), self.reads.len());
-        for index in 0..self.repeats.len() {
-            for kind in [Kind::Sample, Kind::Mean] {
-                for week in 0..self.reads.len() {
+        let (values, weeks) = (self.repeats.len(), self.reads.len());
+        let mut costs = Costs::new(values, weeks);
+        for index in 0..values {
+            // A value stands for two weeks or more on average, however often control changes.
+            let reachable = 2 * (values - 1 - index)..weeks.saturating_sub(2 * index);
+            for week in reachable {
+                for kind in [Kind::Sample, Kind::Mean] {
+                    // The newest value can be from another week, if a player just left.
+                    if kind == Kind::Sample && !self.reads[week] && index + 1 < values {
+                        continue;
+                    }
                     let step = (index, kind, week);
                     let cost = if index > 0 {
                         costs.before(self, step).map(|(_, cost)| cost)
@@ -250,14 +257,14 @@ fn week_of_month(date: Vic3Date) -> u32 {
 impl Timeline {
     /// Dates the values of one country. `None` when no dates fit.
     ///
-    /// - `figures`: the statistics that end on `last`, the longest first. One can start later than
-    ///   another.
-    /// - `sample_rate`: that of all `figures`
+    /// - `series`: the values of each statistic whose last value is from `last`, the longest first. A
+    ///   shorter one starts later.
+    /// - `sample_rate`: the rate of all `series`
     /// - `read_week`: the week of the month, from 0, in which the game samples this country under the
     ///   AI
     /// - `is_mean`: whether the value with this many values after it is known to be a mean
     pub(crate) fn new(
-        figures: &[&[f64]],
+        series: &[&[f64]],
         sample_rate: i32,
         last: Vic3Date,
         read_week: u32,
@@ -266,10 +273,10 @@ impl Timeline {
         let start = Vic3Date::from_ymdh(1836, 1, 1, 0);
         let days = start.days_until(&last);
         let is_played = sample_rate <= WEEKLY;
-        let count = figures.first()?.len();
+        let count = series.first()?.len();
         let is_repeat = |index: usize| {
             index > 0
-                && figures.iter().all(|x| {
+                && series.iter().all(|x| {
                     let index = (x.len() + index).checked_sub(count);
                     index.is_none_or(|i| i == 0 || x[i] == x[i - 1])
                 })
@@ -333,7 +340,7 @@ impl Timeline {
             let ((_, kind, to), (_, _, from)) = (run[0], run[run.len() - 1]);
             if kind == Kind::Sample {
                 match unplayed.last_mut() {
-                    // One mean between two periods is more likely a filled gap than a player.
+                    // A player for only a few months is more likely a filled gap.
                     Some((_, end)) if *end - age(from) <= 2 * MAX_SAMPLE_DAYS => *end = age(to),
                     _ => unplayed.push((age(from), age(to))),
                 }
@@ -357,10 +364,11 @@ impl Timeline {
 
     /// Dates the population counts, oldest first, as age in days and index
     ///
-    /// The game counts people daily or weekly, but can stop for years while the AI has a country, and
-    /// the save does not mark the gap. The number of missing counts gives its length. If only one AI
-    /// period is long enough, the gap ends where that period ends. If several are, the counts before
-    /// the last one ended are left out.
+    /// The game counts people daily or weekly, but can stop for years while the AI has a country. The
+    /// save does not mark this gap, but the number of missing counts gives its length. For daily
+    /// counts, if exactly one AI period is long enough, the gap ends where that period ends.
+    /// Otherwise the place of the gap is unknown, and this returns only the counts since the last AI
+    /// period.
     pub(crate) fn date_counts(
         &self,
         sample_rate: i32,
@@ -376,8 +384,6 @@ impl Timeline {
 
         // From here on, ages are from the last count.
         let later = last.days_until(&self.last);
-        let first = self.samples.last().map_or(days, |(age, _)| age - later);
-        let is_young = days - first >= missing - 2 * MAX_SAMPLE_DAYS;
         // The length of each AI period that a player ended, and the age of its end
         let ended = || {
             let periods = self.unplayed.iter();
@@ -385,7 +391,7 @@ impl Timeline {
                 .filter(|(_, to)| *to > 0)
                 .map(|(from, to)| (from - to, to - later))
         };
-        let (gap, known) = if missing <= FEW_DAYS || is_young {
+        let (gap, known) = if missing <= FEW_DAYS {
             (None, days)
         } else {
             let mut gaps = ended().filter(|(long, _)| long + 2 * MAX_SAMPLE_DAYS >= missing);
@@ -423,7 +429,8 @@ mod tests {
         Vic3Date::from_ymdh(1836, 1, 1, 0).add_days(day)
     }
 
-    /// What the game does to a figure whose value is the day it was read on
+    /// Imitates how the game writes a statistic. Each value is the day of its sample, so a test can
+    /// compare it with the date that `Timeline` finds.
     struct Game {
         values: Vec<f64>,
         /// The day of the last sample
@@ -514,7 +521,8 @@ mod tests {
         // The people are counted each day, but not from the day a person left until the next joined.
         let counts = 6230 + 651;
         let last = date(9099);
-        // That could be before either person here.
+        // Both AI periods are long enough for this gap, so only the counts of the last player have a
+        // known date.
         let ages = timeline.date_counts(4, last, counts);
         assert!((500..=651).contains(&ages.len()));
         assert_eq!(
