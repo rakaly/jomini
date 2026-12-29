@@ -1,5 +1,4 @@
 use arena_serde::{Arena, ArenaDeserialize};
-use jomini::Scalar;
 use serde::{
     Deserialize, Deserializer,
     de::{self, Unexpected, Visitor},
@@ -8,10 +7,6 @@ use std::fmt;
 
 /// A count, such as people or votes. A binary save stores it like a fixed-point
 /// number, so an `f64` or an integer reads it 100,000 times too small.
-///
-/// Older versions of the melter wrote some counts as fixed-point numbers, such
-/// as `7.19864` for 719,864 people. This reads those too, except a multiple of
-/// 100,000: it has no decimal point, so it stays too small.
 ///
 /// ```
 /// use std::collections::HashMap;
@@ -48,14 +43,6 @@ impl Visitor<'_> for WholeNumberVisitor {
     /// A binary save arrives here, after the flavor has divided the number
     fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
         Ok(WholeNumber((v * 100_000.0).round() as i64))
-    }
-
-    /// Text that is not an integer arrives here
-    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-        let number = Scalar::new(v.as_bytes())
-            .to_f64()
-            .map_err(|_| E::invalid_value(Unexpected::Str(v), &self))?;
-        self.visit_f64(number)
     }
 }
 
@@ -111,9 +98,6 @@ mod tests {
             votes: vec![WholeNumber(0), WholeNumber(-7)],
         };
         assert_eq!((&text, &binary), (&expected, &expected));
-
-        let old_melt = from_utf8_slice(b"workforce=39.14261 votes={ 0 -0.00007 }").unwrap();
-        assert_eq!(expected, old_melt);
 
         from_utf8_slice::<Pops>(b"workforce=none votes={}").unwrap_err();
     }
