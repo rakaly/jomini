@@ -575,23 +575,27 @@ impl Query {
     /// Return the starting country in single player playthroughs. If playing in multiplayer or if
     /// the starting country can't be determined then none is returned.
     pub fn starting_country(&self, histories: &[PlayerHistory]) -> Option<CountryTag> {
-        let mut preexisting = histories.iter().filter(|x| {
-            !x.history
+        // A player can release a country and continue as it. That country can be
+        // one that was annexed earlier, so one that never had to appear is the
+        // better candidate.
+        let rank = |player: &PlayerHistory| {
+            let mut events = player
+                .history
                 .events
                 .iter()
-                .any(|x| x.kind == NationEventKind::Appeared)
-        });
-        let first = preexisting.next();
-        let second = preexisting.next();
+                .map(|x| &x.kind)
+                .filter(|x| !matches!(x, NationEventKind::TagSwitch(_)));
+            match events.next() {
+                Some(NationEventKind::Appeared) => 2,
+                Some(_) if events.any(|x| *x == NationEventKind::Appeared) => 1,
+                _ => 0,
+            }
+        };
 
-        if second.is_some() {
-            return None;
-        }
-
-        first.map(|x| x.history.initial).or(match histories {
-            [player] => Some(player.history.initial),
-            _ => None,
-        })
+        let best = histories.iter().map(rank).min()?;
+        let mut candidates = histories.iter().filter(|x| rank(x) == best);
+        let first = candidates.next()?;
+        candidates.next().is_none().then_some(first.history.initial)
     }
 
     pub fn tag_resolver(&self, nation_events: &[NationEvents]) -> TagResolver {

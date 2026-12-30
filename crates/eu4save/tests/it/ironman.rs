@@ -461,6 +461,21 @@ ironman_test!(
         assert_eq!(lei_events, &leinster_history());
         let histories = query.player_histories(&nation_events);
         assert_eq!(&histories, &trycone_expected_histories());
+
+        // Aleppo first appears in 1449. Leinster is annexed in 1451 and returns.
+        let played = |tag: &str| PlayerHistory {
+            history: nation_events
+                .iter()
+                .find(|x| x.initial == tag)
+                .unwrap()
+                .clone(),
+            is_human: false,
+            player_names: Vec::new(),
+        };
+        let start = |tags: [&str; 2]| query.starting_country(&tags.map(played));
+        assert_eq!(start(["LEI", "ALE"]), Some(lei));
+        assert_eq!(start(["LEI", "TYR"]), Some("TYR".parse().unwrap()));
+
         let syria = query.save().game.map_area_data["syria_area"].state.as_ref();
         assert!(syria
             .unwrap()
